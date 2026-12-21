@@ -55,7 +55,7 @@ targets:
         files:
           # The settings the sys-patch README asks for.
           /config/sys-patch/config.ini:
-            text: |
+            inline: |
               [options]
               patch_sysmmc=1   ; 1=(default) patch sysmmc, 0=don't patch sysmmc
               patch_emummc=1   ; 1=(default) patch emummc, 0=don't patch emummc

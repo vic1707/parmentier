@@ -2,6 +2,7 @@
 //! The recipe, as read from YAML. Reading is pure: it opens no file and no
 //! connection.
 pub mod hook;
+pub mod keyed;
 pub mod op;
 pub mod package;
 pub mod path;
@@ -11,6 +12,7 @@ mod tests;
 
 use std::{borrow::Cow, collections::BTreeSet, fmt, marker::PhantomData};
 
+use nnn::{NNNewType as _, nnn};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -18,9 +20,9 @@ use serde::{
 };
 use serde_saphyr::Spanned;
 
-use self::package::{Package, RawPackage};
+use self::{keyed::Extensions, package::Package};
 use crate::{
-    error::{Location, Result, recipe},
+    error::{Location, Result, recipe as recipe_error},
     profile::Profile,
 };
 
@@ -45,65 +47,41 @@ impl Pos {
     }
 }
 
-/// A target, package or module name: lower-case ASCII letters, digits, `-`,
-/// `_` and `+`, starting with a letter or digit.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-#[serde(try_from = "String")]
+fn is_name(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && bytes.all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_+".contains(&byte)
+        })
+}
+
+/// A target or package name: lower-case ASCII letters, digits, `-`, `_` and
+/// `+`, starting with a letter or digit, at most 64 of them.
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom, Deref),
+    validators(
+        max_length_or_eq = 64 => "a name is at most 64 characters",
+        predicate(with = is_name, error_name = NotAName)
+            => "a name holds lower-case letters, digits, -, _ and +, and starts with a letter or digit",
+    ),
+    attrs(schemars(extend("pattern" = "^[a-z0-9][a-z0-9_+-]{0,63}$"))),
+)]
 pub struct Name(String);
 
-impl Name {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for Name {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        let mut bytes = text.bytes();
-        let valid = bytes
-            .next()
-            .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
-            && bytes.all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_+".contains(&byte)
-            })
-            && text.len() <= 64;
-        if valid {
-            Ok(Self(text))
-        } else {
-            Err(format!(
-                "{text:?} is not a name: use lower-case letters, digits, -, _ and +"
-            ))
-        }
-    }
-}
-
-impl fmt::Display for Name {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl JsonSchema for Name {
-    fn schema_name() -> Cow<'static, str> {
-        "Name".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_+-]{0,63}$"
-        })
-    }
-}
-
-/// A mapping read in the order it is written, each key once.
-#[derive(Clone, Debug)]
-pub(crate) struct Entries<K, V>(pub Vec<Entry<K, V>>);
+/// A mapping with at least one entry, read in the order it is written, each
+/// key once, with the place of each key.
+#[nnn(
+    derive(Clone, Debug),
+    nnn_derive(IntoIterator, Deref),
+    validators(not_empty => "give at least one entry"),
+)]
+pub struct Entries<K, V>(Vec<Entry<K, V>>);
 
 #[derive(Clone, Debug)]
-pub(crate) struct Entry<K, V> {
+pub struct Entry<K, V> {
     pub key: K,
     pub pos: Pos,
     pub value: V,
@@ -146,7 +124,7 @@ where
                 value,
             });
         }
-        Ok(Entries(entries))
+        Entries::try_new(entries).map_err(de::Error::custom)
     }
 }
 
@@ -164,6 +142,7 @@ impl<K: JsonSchema, V: JsonSchema> JsonSchema for Entries<K, V> {
         let value = generator.subschema_for::<V>();
         json_schema!({
             "type": "object",
+            "minProperties": 1,
             "propertyNames": key,
             "additionalProperties": value
         })
@@ -183,37 +162,31 @@ pub enum Collisions {
     Error,
 }
 
-/// A size in bytes: a number, or a number and a unit (B, KiB, MiB, GiB, TiB).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// A size in bytes, or with a unit, such as 8 GiB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(try_from = "SizeText")]
+#[schemars(with = "SizeText")]
 pub struct ByteSize(pub u64);
 
-impl<'de> Deserialize<'de> for ByteSize {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct SizeVisitor;
-        impl Visitor<'_> for SizeVisitor {
-            type Value = ByteSize;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a size, such as 8 GiB")
-            }
-
-            fn visit_u64<E: de::Error>(self, bytes: u64) -> Result<ByteSize, E> {
-                if bytes == 0 {
-                    return Err(E::custom("a limit of 0 would refuse everything"));
-                }
-                Ok(ByteSize(bytes))
-            }
-
-            fn visit_str<E: de::Error>(self, text: &str) -> Result<ByteSize, E> {
-                ByteSize::parse(text).map_err(E::custom)
-            }
-        }
-        deserializer.deserialize_any(SizeVisitor)
-    }
+/// A size as written: a number of bytes, or a number and a unit.
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged, expecting = "a size, such as 8 GiB")]
+enum SizeText {
+    #[schemars(extend("minimum" = 1))]
+    Bytes(u64),
+    #[schemars(extend("pattern" = "^0*[1-9][0-9]* ?(B|KiB|MiB|GiB|TiB)?$"))]
+    Text(String),
 }
 
-impl ByteSize {
-    fn parse(text: &str) -> Result<Self, String> {
+impl TryFrom<SizeText> for ByteSize {
+    type Error = String;
+
+    fn try_from(size: SizeText) -> Result<Self, String> {
+        let text = match size {
+            SizeText::Bytes(0) => return Err("a limit of 0 would refuse everything".to_owned()),
+            SizeText::Bytes(bytes) => return Ok(Self(bytes)),
+            SizeText::Text(text) => text,
+        };
         let (number, unit) = text
             .split_once(' ')
             .unwrap_or((text.trim_end_matches(char::is_alphabetic), ""));
@@ -247,22 +220,6 @@ impl ByteSize {
     }
 }
 
-impl JsonSchema for ByteSize {
-    fn schema_name() -> Cow<'static, str> {
-        "ByteSize".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "description": "A size in bytes, or with a unit, such as 8 GiB.",
-            "oneOf": [
-                {"type": "integer", "minimum": 1},
-                {"type": "string", "pattern": "^0*[1-9][0-9]* ?(B|KiB|MiB|GiB|TiB)?$"}
-            ]
-        })
-    }
-}
-
 /// Limits a build keeps to. Each is part of the build's identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
@@ -288,112 +245,63 @@ impl Default for Limits {
     }
 }
 
-/// The recipe format's version: only 1 exists.
-#[derive(Clone, Copy, Debug)]
-struct Version;
+/// The recipe format's version: 1.
+#[nnn(
+    derive(Clone, Copy, Debug, Deserialize, JsonSchema),
+    nnn_derive(TryFrom),
+    validators(exactly = 1 => "this parmentier reads recipe format 1"),
+    attrs(schemars(extend("const" = 1))),
+)]
+pub struct Version(u64);
 
-impl<'de> Deserialize<'de> for Version {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match u64::deserialize(deserializer)? {
-            1 => Ok(Self),
-            other => Err(de::Error::custom(format!(
-                "recipe format {other} is unknown: this parmentier reads format 1"
-            ))),
-        }
-    }
-}
-
-impl JsonSchema for Version {
-    fn schema_name() -> Cow<'static, str> {
-        "Version".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({"description": "The recipe format's version.", "const": 1})
-    }
-}
-
-/// A recipe as written.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "Recipe")]
-pub(crate) struct RawRecipe {
+/// A recipe: the trees to build.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[schemars(extend("patternProperties" = {"^x-": true}, "unevaluatedProperties" = false))]
+pub struct Recipe {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    _extensions: Extensions,
     /// The recipe format's version: 1.
     #[allow(dead_code)] // Checked while reading.
     parmentier: Version,
     /// Limits the build keeps to.
     #[serde(default)]
-    limits: Limits,
-    /// The trees to build, by name. `parm build` builds them all, or one with --target.
-    #[schemars(extend("minProperties" = 1))]
-    targets: Entries<Name, RawTarget>,
-}
-
-/// A target as written.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "Target")]
-pub(crate) struct RawTarget {
-    /// The filesystem the tree is for: its path rules and size limits.
-    profile: Profile,
-    /// What happens when two packages place the same path. Default: overwrite.
-    #[serde(default)]
-    collisions: Collisions,
-    /// The packages, by name, placed in the order written.
-    #[schemars(extend("minProperties" = 1))]
-    packages: Entries<Name, RawPackage>,
-}
-
-/// A recipe, read and checked.
-#[derive(Clone, Debug)]
-pub struct Recipe {
     pub limits: Limits,
-    pub targets: Vec<Target>,
+    /// The trees to build, by name. `parm build` builds them all, or one with --target.
+    pub targets: Entries<Name, Target>,
 }
 
 /// A tree to build.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[schemars(extend("patternProperties" = {"^x-": true}, "unevaluatedProperties" = false))]
 pub struct Target {
-    pub name: Name,
-    pub pos: Pos,
+    #[serde(flatten)]
+    #[schemars(skip)]
+    _extensions: Extensions,
+    /// The filesystem the tree is for: its path rules and size limits.
     pub profile: Profile,
+    /// What happens when two packages place the same path. Default: overwrite.
+    #[serde(default)]
     pub collisions: Collisions,
-    pub packages: Vec<Package>,
+    /// The packages, by name, placed in the order written.
+    pub packages: Entries<Name, Package>,
 }
 
 impl Recipe {
     /// Reads a recipe. Pure: no file is opened and nothing is downloaded.
     pub fn parse(text: &str) -> Result<Self> {
-        let raw: RawRecipe = crate::yaml::parse(text)?;
-        if raw.targets.0.is_empty() {
-            return Err(recipe("the recipe has no targets"));
-        }
-        let mut targets = Vec::new();
-        for target in raw.targets.0 {
+        let recipe: Self = crate::yaml::parse(text)?;
+        for target in recipe.targets.iter() {
             let at = target.pos.on(&Location::default()).target(&target.key);
-            if target.value.packages.0.is_empty() {
-                return Err(recipe("the target has no packages").at(&at));
+            for package in target.value.packages.iter() {
+                if !package.value.does_something() {
+                    return Err(recipe_error(
+                        "the package does nothing: give a source, `files`, `post` or `check`",
+                    )
+                    .at(&package.pos.on(&at).package(&package.key)));
+                }
             }
-            let mut packages = Vec::new();
-            for package in target.value.packages.0 {
-                let package_at = package.pos.on(&at).package(&package.key);
-                packages.push(
-                    package
-                        .value
-                        .into_package(package.key, package.pos, &package_at)?,
-                );
-            }
-            targets.push(Target {
-                name: target.key,
-                pos: target.pos,
-                profile: target.value.profile,
-                collisions: target.value.collisions,
-                packages,
-            });
         }
-        Ok(Self {
-            limits: raw.limits,
-            targets,
-        })
+        Ok(recipe)
     }
 }

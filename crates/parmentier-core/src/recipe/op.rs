@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: 0BSD
 //! How an archive's files are placed: `extract` and `folder`.
-use std::{borrow::Cow, collections::BTreeMap};
+use std::collections::BTreeMap;
 
 use globset::{GlobBuilder, GlobMatcher};
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use nnn::nnn;
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::path::{DirPath, TreePath};
 
-/// Which archive files go where. Each key is a glob over paths inside the
-/// archive; each value a folder. A matching file loses the folders the glob
-/// names before its `**` (or all of them without one) and keeps the rest.
-#[derive(Clone, Debug, Deserialize)]
+/// Globs over the archive's paths (*, **, ?, [...], {a,b}; * stops at /),
+/// each to a folder. A matching file loses the folders its glob names before
+/// ** (or all of them without one). Files no glob matches are left out; a glob
+/// matching nothing, or a file matching two, is an error.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(try_from = "BTreeMap<String, DirPath>")]
+#[schemars(
+    with = "BTreeMap<String, DirPath>",
+    extend("minProperties" = 1, "propertyNames" = {"not": {"pattern": "^/"}})
+)]
 pub struct Extract(Vec<Pair>);
 
 #[derive(Clone, Debug)]
@@ -119,23 +125,6 @@ impl Extract {
     }
 }
 
-impl JsonSchema for Extract {
-    fn schema_name() -> Cow<'static, str> {
-        "Extract".into()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        let folder = generator.subschema_for::<DirPath>();
-        json_schema!({
-            "description": "Globs over the archive's paths (*, **, ?, [...], {a,b}; * stops at /), each to a folder. A matching file loses the folders its glob names before ** (or all of them without one). Files no glob matches are left out; a glob matching nothing, or a file matching two, is an error.",
-            "type": "object",
-            "minProperties": 1,
-            "propertyNames": {"not": {"pattern": "^/"}},
-            "additionalProperties": folder
-        })
-    }
-}
-
 /// One folder of an archive, chosen by a glob, whose contents go to `to`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -147,53 +136,27 @@ pub struct Folder {
     pub to: DirPath,
 }
 
-/// A glob over an archive's folders.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(try_from = "String")]
-pub struct FolderGlob {
-    glob: String,
-    matcher: GlobMatcher,
+fn is_folder_glob(glob: &str) -> bool {
+    !glob.is_empty() && !glob.starts_with('/') && compile(glob).is_ok()
 }
 
-impl TryFrom<String> for FolderGlob {
-    type Error = String;
-
-    fn try_from(glob: String) -> Result<Self, String> {
-        let trimmed = glob.strip_suffix('/').unwrap_or(&glob);
-        if trimmed.is_empty() || trimmed.starts_with('/') {
-            return Err(format!(
-                "folder {glob:?} must name a folder inside the archive, without a leading /"
-            ));
-        }
-        Ok(Self {
-            matcher: compile(trimmed)?,
-            glob: trimmed.to_owned(),
-        })
-    }
-}
+/// A glob over the archive's folders (* stops at /) that must match exactly one.
+#[nnn(
+    derive(Clone, Debug, Deserialize, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom, Deref),
+    sanitizers(custom = |glob: String| glob.strip_suffix('/').map(str::to_owned).unwrap_or(glob)),
+    validators(
+        predicate(with = is_folder_glob, error_name = NotAFolderGlob)
+            => "folder must be a glob naming a folder inside the archive, without a leading /",
+    ),
+    attrs(schemars(extend("minLength" = 1, "not" = {"pattern": "^/"}))),
+)]
+pub struct FolderGlob(String);
 
 impl FolderGlob {
-    pub fn as_str(&self) -> &str {
-        &self.glob
-    }
-
     pub fn is_match(&self, folder: &TreePath) -> bool {
-        self.matcher.is_match(folder.names().join("/"))
-    }
-}
-
-impl JsonSchema for FolderGlob {
-    fn schema_name() -> Cow<'static, str> {
-        "FolderGlob".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "description": "A glob over the archive's folders (* stops at /) that must match exactly one.",
-            "type": "string",
-            "minLength": 1,
-            "not": {"pattern": "^/"}
-        })
+        // Checked when read, so it compiles.
+        compile(self).is_ok_and(|matcher| matcher.is_match(folder.names().join("/")))
     }
 }
 

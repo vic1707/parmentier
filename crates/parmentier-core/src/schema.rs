@@ -2,7 +2,7 @@
 //! The JSON Schema of a recipe, for editors.
 use schemars::generate::SchemaSettings;
 
-use crate::recipe::RawRecipe;
+use crate::recipe::Recipe;
 
 /// The recipe's JSON Schema, pretty-printed, ending with a newline.
 ///
@@ -11,7 +11,7 @@ use crate::recipe::RawRecipe;
 /// asset glob matches exactly one asset.
 pub fn json_schema() -> String {
     let generator = SchemaSettings::draft2020_12().into_generator();
-    let schema = generator.into_root_schema_for::<RawRecipe>();
+    let schema = generator.into_root_schema_for::<Recipe>();
     let mut text = serde_json::to_string_pretty(&schema).unwrap_or_default();
     text.push('\n');
     text
@@ -49,21 +49,23 @@ mod tests {
             format!("a: {{url: 'https://example.org/a.zip', sha256: {SHA}, unpack: /}}"),
             "a: {path: a.zip, extract: {'*/x/**': /x/, '*.bin': /p/}}".to_owned(),
             "a: {path: a.zip, folder: {from: '*/apps/x', to: /apps/x/}}".to_owned(),
-            "a: {inline: aGk=, to: /a.txt}".to_owned(),
+            "a: {inline_b64: aGk=, to: /a.txt}".to_owned(),
             "a: {inline_xz: aGk=, member: inner/a.bin, to: /a.bin}".to_owned(),
-            "a: {text: 'x', newline: crlf, to: /a.ini}".to_owned(),
+            "a: {inline: 'x', newline: crlf, to: /a.ini}".to_owned(),
             "a: {github: {repo: o/r, tag: v1.0, asset: 'r-*.zip'}, unpack: /, collisions: error}"
                 .to_owned(),
             format!(
                 "a: {{github_file: {{repo: o/r, commit: {COMMIT}, path: a/b.ini, branch: main}}, to: /b.ini}}"
             ),
-            "a:\n  files:\n    /x.ini: {text: '[a]'}\n    /y.bin: {path: y.zip, member: y.bin}".to_owned(),
+            "a:\n  files:\n    /x.ini: {inline: '[a]'}\n    /y.bin: {path: y.zip, member: y.bin}".to_owned(),
             "a: {post: 'log.info(1)'}".to_owned(),
             "a: {path: a.zip, unpack: /, transform: {path: t.luau}, check: x}".to_owned(),
+            "a: {inline: hi, to: /a, x-note: anything, x-more: {a: 1}}".to_owned(),
+            "a:\n  x-firmware: {version: 19.0.1}\n  files:\n    /a: {inline_b64: aGk=}".to_owned(),
         ]
         .map(|packages| recipe(&packages))
         .into_iter()
-        .chain(["parmentier: 1\nlimits: {archive_member: 1 GiB, hook_ticks: 5}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {inline: aGk=, to: /a}\n".to_owned()])
+        .chain(["parmentier: 1\nx-note: hi\ntargets:\n  sd:\n    x-device: sd\n    profile: posix\n    packages:\n      p: {inline: hi, to: /a}\n".to_owned(), "parmentier: 1\nlimits: {archive_member: 1 GiB, hook_ticks: 5}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {inline_b64: aGk=, to: /a}\n".to_owned()])
         .collect()
     }
 
@@ -80,7 +82,7 @@ mod tests {
             ),
             (
                 "two sources",
-                "a: {path: a, inline: aGk=, to: /a}".to_owned(),
+                "a: {path: a, inline_b64: aGk=, to: /a}".to_owned(),
             ),
             ("no placement", "a: {path: a.zip}".to_owned()),
             (
@@ -92,16 +94,19 @@ mod tests {
                 "a: {to: /a, post: x}".to_owned(),
             ),
             (
-                "text with member",
-                "a: {text: x, member: y, to: /a}".to_owned(),
+                "inline text with member",
+                "a: {inline: x, member: y, to: /a}".to_owned(),
             ),
-            ("text unpacked", "a: {text: x, unpack: /}".to_owned()),
+            (
+                "inline text unpacked",
+                "a: {inline: x, unpack: /}".to_owned(),
+            ),
             (
                 "member unpacked",
                 "a: {path: a.zip, member: x, unpack: /}".to_owned(),
             ),
             (
-                "newline without text",
+                "newline without inline text",
                 "a: {path: a, newline: crlf, to: /a}".to_owned(),
             ),
             ("root as a file", "a: {path: a, to: /}".to_owned()),
@@ -165,20 +170,50 @@ mod tests {
                 "drive member",
                 "a: {path: a.zip, member: 'C:/x', to: /a}".to_owned(),
             ),
+            (
+                "sha256 on inline text",
+                format!("a: {{inline: x, sha256: {SHA}, to: /a}}"),
+            ),
+            (
+                "sha256 on inline bytes",
+                format!("a: {{inline_b64: aGk=, sha256: {SHA}, to: /a}}"),
+            ),
+            (
+                "member with unpack",
+                "a: {url: x, member: y, unpack: /}".to_owned(),
+            ),
+            (
+                "placement in files",
+                "a: {files: {/a: {path: a, to: /b}}}".to_owned(),
+            ),
+            (
+                "unknown key in files",
+                "a: {files: {/a: {path: a, x-note: b}}}".to_owned(),
+            ),
+            (
+                "unknown key with no source",
+                "a: {post: x, unpakc: /}".to_owned(),
+            ),
+            (
+                "two sources in files",
+                "a: {files: {/a: {path: a, url: b}}}".to_owned(),
+            ),
         ];
         let mut refused: Vec<(&'static str, String)> = packages
             .into_iter()
             .map(|(rule, packages)| (rule, recipe(&packages)))
             .collect();
         refused.extend([
-            ("format 2", "parmentier: 2\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
-            ("no profile", "parmentier: 1\ntargets: {sd: {packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+            ("format 2", "parmentier: 2\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
+            ("no profile", "parmentier: 1\ntargets: {sd: {packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
             ("no targets", "parmentier: 1\ntargets: {}".to_owned()),
             ("no packages", "parmentier: 1\ntargets: {sd: {profile: posix, packages: {}}}".to_owned()),
-            ("unknown profile", "parmentier: 1\ntargets: {sd: {profile: ntfs, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
-            ("bad limit", "parmentier: 1\nlimits: {archive_member: 8 GB}\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
-            ("zero limit", "parmentier: 1\nlimits: {archive_member: 0}\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
-            ("zero limit with a unit", "parmentier: 1\nlimits: {archive_total: 0 GiB}\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+            ("unknown profile", "parmentier: 1\ntargets: {sd: {profile: ntfs, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
+            ("bad limit", "parmentier: 1\nlimits: {archive_member: 8 GB}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
+            ("zero limit", "parmentier: 1\nlimits: {archive_member: 0}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
+            ("unknown recipe key", "parmentier: 1\ntarget: {}\ntargets: {sd: {profile: posix, packages: {a: {inline: hi, to: /a}}}}".to_owned()),
+            ("unknown target key", "parmentier: 1\ntargets: {sd: {profile: posix, colisions: error, packages: {a: {inline: hi, to: /a}}}}".to_owned()),
+            ("zero limit with a unit", "parmentier: 1\nlimits: {archive_total: 0 GiB}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
         ]);
         refused
     }

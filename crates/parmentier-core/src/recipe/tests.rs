@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 use super::{
-    package::{ArchiveOp, File, MainKind},
-    source::FileSource,
+    keyed::One,
+    package::{Main, Placement, Source},
     *,
 };
 
@@ -26,17 +26,16 @@ fn message(packages: &str) -> String {
         .to_string()
 }
 
+fn packages(recipe: &Recipe) -> &Entries<Name, Package> {
+    &recipe.targets[0].value.packages
+}
+
 #[test]
 fn packages_keep_the_order_written() {
-    let recipe = read(
-        "zeta: {inline: aGk=, to: /z}\nalpha: {inline: aGk=, to: /a}\nmid: {inline: aGk=, to: /m}",
-    )
-    .unwrap();
-    let names: Vec<&str> = recipe.targets[0]
-        .packages
-        .iter()
-        .map(|package| package.name.as_str())
-        .collect();
+    let recipe =
+        read("zeta: {inline: z, to: /z}\nalpha: {inline: a, to: /a}\nmid: {inline: m, to: /m}")
+            .unwrap();
+    let names: Vec<&str> = packages(&recipe).iter().map(|p| p.key.as_str()).collect();
     assert_eq!(names, ["zeta", "alpha", "mid"]);
 }
 
@@ -45,91 +44,119 @@ fn every_source_kind_reads() {
     let recipe = read(&format!(
         "a: {{path: x.zip, unpack: /}}
 b: {{url: 'https://example.org/b.zip', sha256: {SHA}, extract: {{'**': /b/}}}}
-c: {{inline: aGk=, to: /c}}
+c: {{inline_b64: aGk=, to: /c}}
 d: {{inline_xz: aGk=, member: x, to: /d}}
 e: {{github: {{repo: o/r, tag: v1, asset: 'r-*.zip'}}, folder: {{from: '*/x', to: /e/}}}}
 f: {{github_file: {{repo: o/r, commit: 0123456789abcdef0123456789abcdef01234567, path: a/b, branch: main}}, to: /f}}
-g:
+g: {{inline: x, to: /g, x-note: kept out}}
+h:
   files:
-    /g.ini:
-      text: |
+    /h.ini:
+      inline: |
         [a]
         b=1
       newline: crlf"
     ))
     .unwrap();
-    let packages = &recipe.targets[0].packages;
+    let packages = packages(&recipe);
     assert!(matches!(
-        packages[0].main.as_ref().unwrap().kind,
-        MainKind::Archive {
-            source: FileSource::Path { .. },
-            op: ArchiveOp::Unpack(_),
+        &packages[0].value.main.0,
+        Some(Main::Path {
+            placement: One(Placement::Unpack { .. }),
             ..
-        }
+        })
     ));
     assert!(matches!(
-        packages[3].main.as_ref().unwrap().kind,
-        MainKind::File {
-            file: File::Source {
+        &packages[3].value.main.0,
+        Some(Main::InlineXz {
+            placement: One(Placement::To {
                 member: Some(_),
                 ..
-            },
+            }),
             ..
-        }
+        })
     ));
-    let File::Text { text, newline, .. } = &packages[6].files[0].file else {
-        panic!("g's file is text");
+    let files = packages[7].value.files.as_ref().unwrap();
+    let One(Source::Inline {
+        inline, newline, ..
+    }) = &files[0].value
+    else {
+        panic!("h's file is inline text");
     };
-    assert_eq!(text, "[a]\nb=1\n");
+    assert_eq!(inline, "[a]\nb=1\n");
     assert_eq!(*newline, source::Newline::Crlf);
 }
 
 #[test]
 fn a_url_needs_its_sha256() {
     let error = message("a: {url: 'https://example.org/a', to: /a}");
-    assert!(error.contains("a url needs its sha256"), "{error}");
-    assert!(error.starts_with("sd › a (line 6)"), "{error}");
+    assert!(error.contains("missing field `sha256`"), "{error}");
+    assert!(error.starts_with("line 6:"), "{error}");
 }
 
 #[test]
 fn placements_are_explicit_and_single() {
     let error = message("a: {path: a.zip}");
     assert!(
-        error.contains("give the main source's placement"),
+        error.contains("give a placement: one of to, unpack"),
         "{error}"
     );
     let error = message("a: {path: a.zip, to: /a, unpack: /}");
-    assert!(error.contains("give only one placement"), "{error}");
+    assert!(
+        error.contains("give only one placement: `to` or `unpack`"),
+        "{error}"
+    );
     let error = message("a: {to: /a, post: x}");
-    assert!(error.contains("none is given"), "{error}");
+    assert!(error.contains("give a source: one of path, url"), "{error}");
 }
 
 #[test]
 fn keys_that_belong_to_other_sources_are_refused() {
     let error = message("a: {path: a, newline: crlf, to: /a}");
+    assert!(error.contains("unknown field `newline`"), "{error}");
+    let error = message("a: {inline: x, member: y, to: /a}");
+    assert!(error.contains("unknown field `member`"), "{error}");
+    let error = message("a: {inline: x, unpack: /}");
+    assert!(error.contains("unknown field `unpack`"), "{error}");
+    let error = message(&format!("a: {{inline: x, sha256: {SHA}, to: /a}}"));
+    assert!(error.contains("unknown field `sha256`"), "{error}");
+    let error = message("a: {path: a.zip, member: x, unpack: /}");
+    assert!(error.contains("unknown field `member`"), "{error}");
+    let error = message("a: {path: a, inline: aGk=, to: /a}");
     assert!(
-        error.contains("`newline` only applies to a `text` source"),
+        error.contains("give only one source: `path` or `inline`"),
         "{error}"
     );
-    let error = message("a: {text: x, member: y, to: /a}");
-    assert!(error.contains("takes no `member`"), "{error}");
-    let error = message("a: {text: x, unpack: /}");
-    assert!(error.contains("use `to`"), "{error}");
-    let error = message("a: {path: a.zip, member: x, unpack: /}");
-    assert!(error.contains("place it with `to`"), "{error}");
-    let error = message("a: {path: a, inline: aGk=, to: /a}");
-    assert!(error.contains("give only one source"), "{error}");
-    let error = message("a: {sha256: x, to: /a}");
-    assert!(error.contains("SHA-256"), "{error}");
+    let error = message("a: {files: {/a: {path: a, to: /b}}}");
+    assert!(error.contains("unknown field `to`"), "{error}");
 }
 
 #[test]
-fn unknown_keys_and_bad_values_name_their_line() {
+fn unknown_keys_are_named_first() {
     let error = message("a:\n  path: a.zip\n  unpakc: /");
-    assert!(error.contains("unpakc"), "{error}");
-    assert!(error.contains("line 8"), "{error}");
-    let error = message("a:\n  path: a.zip\n  to: /");
+    assert!(
+        error.contains("unknown key `unpakc`: your own keys start with x-"),
+        "{error}"
+    );
+    // Flattened keys are read from a copy, so the error names the
+    // package's first line, not the key's.
+    assert!(error.contains("line 7"), "{error}");
+    let error = message("a: {post: x, unpakc: /}");
+    assert!(error.contains("unknown key `unpakc`"), "{error}");
+    let error = Recipe::parse(
+        "parmentier: 1\ntargets:\n  sd:\n    profile: fat32\n    colisions: error\n    packages: {a: {post: x}}",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("unknown key `colisions`"), "{error}");
+}
+
+#[test]
+fn bad_values_name_their_line() {
+    let error = message("a:\n  post: x\n  files:\n    /a: {inline: x}\n    /b/: {inline: y}");
     assert!(error.contains("is a folder"), "{error}");
+    let error = message("a:\n  post: x\n  files:\n    /a: {path: a}\n    /b: {path: b, to: /c}");
+    assert!(error.contains("line 10"), "{error}");
 }
 
 #[test]
@@ -148,6 +175,8 @@ fn names_are_listed_once() {
 fn a_package_must_do_something() {
     let error = message("a: {collisions: error}");
     assert!(error.contains("does nothing"), "{error}");
+    let error = message("a: {x-note: hi}");
+    assert!(error.contains("does nothing"), "{error}");
 }
 
 #[test]
@@ -155,12 +184,15 @@ fn only_format_one_exists() {
     let error = Recipe::parse("parmentier: 2\ntargets: {}")
         .unwrap_err()
         .to_string();
-    assert!(error.contains("format 2 is unknown"), "{error}");
+    assert!(
+        error.contains("this parmentier reads recipe format 1"),
+        "{error}"
+    );
 }
 
 #[test]
 fn limits_read_units() {
-    let recipe = Recipe::parse(&recipe_with("a: {inline: aGk=, to: /a}").replace(
+    let recipe = Recipe::parse(&recipe_with("a: {inline: a, to: /a}").replace(
         "targets:",
         "limits: {archive_member: 1 GiB, archive_total: 2048}\ntargets:",
     ))
@@ -173,15 +205,16 @@ fn limits_read_units() {
 #[test]
 fn hooks_read_as_text_or_path() {
     let recipe = read("a: {post: 'log.info(1)'}\nb: {check: {path: hooks/b.luau}}").unwrap();
-    let packages = &recipe.targets[0].packages;
-    assert_eq!(
-        packages[0].post,
-        Some(hook::Hook::Text("log.info(1)".into()))
+    let packages = packages(&recipe);
+    assert!(
+        matches!(&packages[0].value.post, Some(hook::Hook::Text(script)) if script.as_str() == "log.info(1)")
     );
-    assert_eq!(
-        packages[1].check,
-        Some(hook::Hook::Path("hooks/b.luau".into()))
+    assert!(
+        matches!(&packages[1].value.check, Some(hook::Hook::File(file)) if file.path.as_os_str() == "hooks/b.luau")
     );
     let error = message("a: {post: {url: x}}");
-    assert!(error.contains("url"), "{error}");
+    assert!(
+        error.contains("a hook: Luau text, or {path: FILE}"),
+        "{error}"
+    );
 }

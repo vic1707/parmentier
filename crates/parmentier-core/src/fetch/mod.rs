@@ -25,7 +25,10 @@ use crate::{
     error::{ErrorKind, Result, read},
     hash::{Hashed, Sha256},
     plan::{FetchJob, JobKey, Plan},
-    recipe::{Limits, source::HttpsUrl},
+    recipe::{
+        Limits,
+        source::{GithubFile, HttpsUrl},
+    },
     sys,
 };
 
@@ -67,7 +70,7 @@ pub fn fetch(
             scope.spawn(|| {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((_, job)) = jobs.get(index) else {
+                    let Some((key, job)) = jobs.get(index) else {
                         break;
                     };
                     let fetcher = Fetcher {
@@ -77,7 +80,7 @@ pub fn fetch(
                         limits: &plan.limits,
                         observer,
                     };
-                    let result = fetcher.run(job).map_err(|error| error.at(&job.at));
+                    let result = fetcher.run(key).map_err(|error| error.at(&job.at));
                     if let Ok(mut results) = results.lock() {
                         results[index] = Some(result);
                     }
@@ -98,20 +101,16 @@ pub fn fetch(
 
 /// Whether some job cannot be served from the cache alone.
 fn needs_network(plan: &Plan, cache: &Cache) -> bool {
-    plan.jobs.values().any(|job| match &job.source {
-        crate::recipe::source::FileSource::Url { sha256, .. } => cache.blob(*sha256).is_none(),
-        crate::recipe::source::FileSource::Github { sha256, .. } => {
-            sha256.is_none_or(|sha256| cache.blob(sha256).is_none())
-        }
-        crate::recipe::source::FileSource::GithubFile { file, .. } => {
-            checked_blob(cache, file).is_none()
-        }
-        _ => false,
+    plan.jobs.keys().any(|key| match key {
+        JobKey::Url(_, sha256) => cache.blob(*sha256).is_none(),
+        JobKey::Github(_, sha256) => sha256.is_none_or(|sha256| cache.blob(sha256).is_none()),
+        JobKey::GithubFile(file, _) => checked_blob(cache, file).is_none(),
+        JobKey::Path(..) | JobKey::Bytes(_) | JobKey::Xz(_) => false,
     })
 }
 
 /// The blob a github_file check approved before, if the cache still holds it.
-fn checked_blob(cache: &Cache, file: &crate::recipe::source::GithubFile) -> Option<Blob> {
+fn checked_blob(cache: &Cache, file: &GithubFile) -> Option<Blob> {
     let sha256: Sha256 = cache.record(&github::checked_record(file))?;
     cache.blob(sha256)
 }
@@ -127,11 +126,9 @@ struct Fetcher<'a> {
 const NEEDS_SHA256: &str = "the release states no SHA-256 for the asset: give its sha256";
 
 impl Fetcher<'_> {
-    fn run(&self, job: &FetchJob) -> Result<Blob> {
-        use crate::recipe::source::FileSource;
-        match &job.source {
-            FileSource::Path { path, sha256 } => {
-                let path = path.as_path();
+    fn run(&self, key: &JobKey) -> Result<Blob> {
+        match key {
+            JobKey::Path(path, sha256) => {
                 let (mut file, _) = sys::open_regular(path).map_err(|error| read(path, error))?;
                 let mut hashed = Hashed::new(io::sink());
                 io::copy(&mut file, &mut hashed).map_err(|error| read(path, error))?;
@@ -143,11 +140,8 @@ impl Fetcher<'_> {
                     sha256: actual,
                 })
             }
-            FileSource::Inline { bytes, sha256 } => self.cache.store_bytes(bytes, *sha256),
-            FileSource::InlineXz { compressed, sha256 } => {
-                if let Some(blob) = sha256.and_then(|sha256| self.cache.blob(sha256)) {
-                    return Ok(blob);
-                }
+            JobKey::Bytes(bytes) => self.cache.store_bytes(bytes, None),
+            JobKey::Xz(compressed) => {
                 let mut pending = self.cache.pending()?;
                 let mut reader = XzReader::new(&compressed[..], true);
                 pending
@@ -157,16 +151,16 @@ impl Fetcher<'_> {
                             "cannot decompress the inline_xz file: {error}"
                         ))
                     })?;
-                self.cache.store(pending, *sha256)
+                self.cache.store(pending, None)
             }
-            FileSource::Url { url, sha256 } => {
+            JobKey::Url(url, sha256) => {
                 if let Some(blob) = self.cache.blob(*sha256) {
                     return Ok(blob);
                 }
                 let http = self.online(&format!("{url} is not in the cache"))?;
                 self.download(http, url, *sha256)
             }
-            FileSource::Github { asset, sha256 } => {
+            JobKey::Github(asset, sha256) => {
                 if let Some(blob) = sha256.and_then(|sha256| self.cache.blob(sha256)) {
                     return Ok(blob);
                 }
@@ -193,7 +187,7 @@ impl Fetcher<'_> {
                 }
                 self.download(http, &release.url, expected)
             }
-            FileSource::GithubFile { file, sha256 } => {
+            JobKey::GithubFile(file, sha256) => {
                 if let Some(blob) = checked_blob(self.cache, file) {
                     if let (Some(expected), Blob::File { sha256: actual, .. }) = (sha256, &blob) {
                         check(Some(*expected), *actual)?;

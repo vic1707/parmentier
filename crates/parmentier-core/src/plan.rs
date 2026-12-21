@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: 0BSD
 //! The plan: what to fetch, once each, and where every file goes. Making it
 //! reads local metadata only and opens no connection.
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     error::{Location, Result, recipe},
@@ -10,9 +14,9 @@ use crate::{
     recipe::{
         Collisions, Limits, Name, Recipe,
         op::{Extract, Folder},
-        package::{ArchiveOp, File, MainKind, Package},
+        package::{self, Main, Package, Source},
         path::{DirPath, FilePath, TreePath},
-        source::{ArchivePath, FileSource, GithubAsset, GithubFile, HttpsUrl, LocalPath},
+        source::{ArchivePath, GithubAsset, GithubFile, HttpsUrl, LocalPath},
     },
     sys,
 };
@@ -27,26 +31,41 @@ pub struct Plan {
     pub targets: Vec<TargetPlan>,
 }
 
-/// A source to fetch, and the first place the recipe names it, for errors.
+/// The first place the recipe names a source, for errors.
 #[derive(Clone, Debug)]
 pub struct FetchJob {
-    pub source: FileSource,
     pub at: Location,
     /// Where the recipe first names the source, counting from 0.
     pub order: usize,
 }
 
-/// What makes two sources the same fetch: the source's own values, and the
-/// SHA-256 the recipe gives it.
+/// A source to fetch: what it names, and the SHA-256 the recipe gives it.
+/// Equal keys are fetched once.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JobKey {
-    Path(LocalPath, Option<Sha256>),
+    /// A local file, its path resolved against the recipe's folder.
+    Path(PathBuf, Option<Sha256>),
     Url(HttpsUrl, Sha256),
-    /// Inline bytes or text, by the SHA-256 of the bytes written.
-    Inline(Sha256, Option<Sha256>),
-    InlineXz(Sha256, Option<Sha256>),
+    /// Bytes the recipe holds: `inline` text, or `inline_b64`.
+    Bytes(Vec<u8>),
+    /// xz-compressed bytes the recipe holds: `inline_xz`.
+    Xz(Vec<u8>),
     Github(GithubAsset, Option<Sha256>),
     GithubFile(GithubFile, Option<Sha256>),
+}
+
+/// The source as the recipe names it, for notices and `parm check`.
+impl fmt::Display for JobKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Path(path, _) => write!(formatter, "path {}", path.display()),
+            Self::Url(url, _) => write!(formatter, "url {url}"),
+            Self::Bytes(bytes) => write!(formatter, "inline, {} bytes", bytes.len()),
+            Self::Xz(compressed) => write!(formatter, "inline_xz, {} bytes", compressed.len()),
+            Self::Github(asset, _) => write!(formatter, "{asset}"),
+            Self::GithubFile(file, _) => write!(formatter, "{file}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -98,12 +117,7 @@ impl std::fmt::Display for Op {
                 write!(formatter, "extract {}", pairs.join(", "))
             }
             Self::Folder(folder) => {
-                write!(
-                    formatter,
-                    "folder {} → {}",
-                    folder.from.as_str(),
-                    folder.to.path()
-                )
+                write!(formatter, "folder {} → {}", folder.from, folder.to.path())
             }
         }
     }
@@ -131,10 +145,10 @@ pub fn plan(recipe: &Recipe, base: &Path, only: Option<&str>) -> Result<Plan> {
             let found: Vec<_> = recipe
                 .targets
                 .iter()
-                .filter(|target| target.name.as_str() == name)
+                .filter(|target| target.key.as_str() == name)
                 .collect();
             if found.is_empty() {
-                let names: Vec<&str> = recipe.targets.iter().map(|t| t.name.as_str()).collect();
+                let names: Vec<&str> = recipe.targets.iter().map(|t| t.key.as_str()).collect();
                 return Err(recipe_error(format!(
                     "the recipe has no target {name}: it has {}",
                     names.join(", ")
@@ -149,20 +163,21 @@ pub fn plan(recipe: &Recipe, base: &Path, only: Option<&str>) -> Result<Plan> {
     };
     let mut planned = Vec::new();
     for target in targets {
-        let at = target.pos.on(&Location::default()).target(&target.name);
+        let at = target.pos.on(&Location::default()).target(&target.key);
         let mut packages = Vec::new();
-        for package in &target.packages {
-            let package_at = package.pos.on(&at).package(&package.name);
+        for package in target.value.packages.iter() {
+            let package_at = package.pos.on(&at).package(&package.key);
             packages.push(planner.package(
-                package,
-                target.profile,
-                target.collisions,
+                &package.key,
+                &package.value,
+                target.value.profile,
+                target.value.collisions,
                 &package_at,
             )?);
         }
         planned.push(TargetPlan {
-            name: target.name.clone(),
-            profile: target.profile,
+            name: target.key.clone(),
+            profile: target.value.profile,
             packages,
         });
     }
@@ -185,18 +200,17 @@ struct Planner<'a> {
 impl Planner<'_> {
     fn package(
         &mut self,
+        name: &Name,
         package: &Package,
         profile: Profile,
         collisions: Collisions,
         at: &Location,
     ) -> Result<PackagePlan> {
-        let has_transform = package.main.as_ref().is_some_and(|main| match &main.kind {
-            MainKind::Archive { transform, .. } => transform.is_some(),
-            MainKind::File { file, .. } => file.transform().is_some(),
-        }) || package
-            .files
-            .iter()
-            .any(|entry| entry.file.transform().is_some());
+        let files = package.files.iter().flat_map(|files| files.iter());
+        let has_transform = package.main.0.as_ref().and_then(Main::transform).is_some()
+            || files
+                .clone()
+                .any(|entry| entry.value.0.transform().is_some());
         if package.post.is_some() || package.check.is_some() || has_transform {
             return Err(recipe(
                 "hooks arrive in M2: this parmentier cannot run `post`, `check` or `transform` yet",
@@ -204,106 +218,149 @@ impl Planner<'_> {
             .at(at));
         }
         let mut placements = Vec::new();
-        if let Some(main) = &package.main {
-            let main_at = main.pos.on(at);
-            let placement = match &main.kind {
-                MainKind::Archive { source, op, .. } => {
-                    let op = match op {
-                        ArchiveOp::Unpack(dir) => Op::Unpack(dir.clone()),
-                        ArchiveOp::Extract(extract) => Op::Extract(extract.clone()),
-                        ArchiveOp::Folder(folder) => Op::Folder(folder.clone()),
-                    };
-                    Placement {
-                        job: self.job(source.clone(), &main_at)?,
-                        member: None,
-                        op,
-                        at: main_at,
-                    }
-                }
-                MainKind::File { file, to } => self.file(file, to, main_at)?,
-            };
-            check_paths(&placement.op, profile).map_err(|e| recipe(e).at(&placement.at))?;
-            placements.push(placement);
+        if let Some(main) = &package.main.0 {
+            placements.push(self.main(main, at.clone())?);
         }
-        for entry in &package.files {
-            let entry_at = entry.pos.on(at).file(&entry.path);
-            let placement = self.file(&entry.file, &entry.path, entry_at)?;
+        for entry in files {
+            let entry_at = entry.pos.on(at).file(&entry.key);
+            placements.push(self.file(&entry.value.0, &entry.key, entry_at)?);
+        }
+        for placement in &placements {
             check_paths(&placement.op, profile).map_err(|e| recipe(e).at(&placement.at))?;
-            placements.push(placement);
         }
         Ok(PackagePlan {
-            name: package.name.clone(),
+            name: name.clone(),
             at: at.clone(),
             placements,
             collisions: package.collisions.unwrap_or(collisions),
         })
     }
 
-    fn file(&mut self, file: &File, to: &FilePath, at: Location) -> Result<Placement> {
-        let (source, member) = match file {
-            File::Source { source, member, .. } => (source.clone(), member.clone()),
-            File::Text {
-                text,
-                newline,
+    /// The main source, placed as its placement says.
+    fn main(&mut self, main: &Main, at: Location) -> Result<Placement> {
+        let (job, placement) = match main {
+            Main::Path {
+                path,
                 sha256,
+                placement,
                 ..
-            } => (
-                FileSource::Inline {
-                    bytes: newline.apply(text),
-                    sha256: *sha256,
-                },
-                None,
-            ),
+            } => (self.path(path, *sha256, &at)?, placement),
+            Main::Url {
+                url,
+                sha256,
+                placement,
+                ..
+            } => (JobKey::Url(url.clone(), *sha256), placement),
+            Main::Inline {
+                inline,
+                newline,
+                to,
+                ..
+            } => {
+                return Ok(Placement {
+                    job: self.add(JobKey::Bytes(newline.apply(inline)), &at),
+                    member: None,
+                    op: Op::To(to.clone()),
+                    at,
+                });
+            }
+            Main::InlineB64 {
+                inline_b64,
+                placement,
+                ..
+            } => (JobKey::Bytes(inline_b64.0.clone()), placement),
+            Main::InlineXz {
+                inline_xz,
+                placement,
+                ..
+            } => (JobKey::Xz(inline_xz.0.clone()), placement),
+            Main::Github {
+                github,
+                sha256,
+                placement,
+                ..
+            } => (JobKey::Github(github.clone(), *sha256), placement),
+            Main::GithubFile {
+                github_file,
+                sha256,
+                placement,
+                ..
+            } => (JobKey::GithubFile(github_file.clone(), *sha256), placement),
+        };
+        let (op, member) = match &placement.0 {
+            package::Placement::To { to, member } => (Op::To(to.clone()), member.clone()),
+            package::Placement::Unpack { unpack } => (Op::Unpack(unpack.clone()), None),
+            package::Placement::Extract { extract } => (Op::Extract(extract.clone()), None),
+            package::Placement::Folder { folder } => (Op::Folder(folder.clone()), None),
         };
         Ok(Placement {
-            job: self.job(source, &at)?,
+            job: self.add(job, &at),
             member,
+            op,
+            at,
+        })
+    }
+
+    /// A `files` entry, placed at `to`.
+    fn file(&mut self, source: &Source, to: &FilePath, at: Location) -> Result<Placement> {
+        let (job, member) = match source {
+            Source::Path {
+                path,
+                sha256,
+                member,
+                ..
+            } => (self.path(path, *sha256, &at)?, member),
+            Source::Url {
+                url,
+                sha256,
+                member,
+                ..
+            } => (JobKey::Url(url.clone(), *sha256), member),
+            Source::Inline {
+                inline, newline, ..
+            } => (JobKey::Bytes(newline.apply(inline)), &None),
+            Source::InlineB64 {
+                inline_b64, member, ..
+            } => (JobKey::Bytes(inline_b64.0.clone()), member),
+            Source::InlineXz {
+                inline_xz, member, ..
+            } => (JobKey::Xz(inline_xz.0.clone()), member),
+            Source::Github {
+                github,
+                sha256,
+                member,
+                ..
+            } => (JobKey::Github(github.clone(), *sha256), member),
+            Source::GithubFile {
+                github_file,
+                sha256,
+                member,
+                ..
+            } => (JobKey::GithubFile(github_file.clone(), *sha256), member),
+        };
+        Ok(Placement {
+            job: self.add(job, &at),
+            member: member.clone(),
             op: Op::To(to.clone()),
             at,
         })
     }
 
-    /// The job fetching `source`, added once.
-    fn job(&mut self, source: FileSource, at: &Location) -> Result<JobKey> {
-        let (key, source) = match source {
-            FileSource::Path { path, sha256 } => {
-                let path = path.under(self.base);
-                // Checked now, so a missing file fails before any download.
-                sys::open_regular(path.as_path())
-                    .map_err(|error| crate::error::read(path.as_path(), error).at(at))?;
-                (
-                    JobKey::Path(path.clone(), sha256),
-                    FileSource::Path { path, sha256 },
-                )
-            }
-            FileSource::Url { url, sha256 } => (
-                JobKey::Url(url.clone(), sha256),
-                FileSource::Url { url, sha256 },
-            ),
-            FileSource::Inline { bytes, sha256 } => (
-                JobKey::Inline(Sha256::of(&bytes), sha256),
-                FileSource::Inline { bytes, sha256 },
-            ),
-            FileSource::InlineXz { compressed, sha256 } => (
-                JobKey::InlineXz(Sha256::of(&compressed), sha256),
-                FileSource::InlineXz { compressed, sha256 },
-            ),
-            FileSource::Github { asset, sha256 } => (
-                JobKey::Github(asset.clone(), sha256),
-                FileSource::Github { asset, sha256 },
-            ),
-            FileSource::GithubFile { file, sha256 } => (
-                JobKey::GithubFile(file.clone(), sha256),
-                FileSource::GithubFile { file, sha256 },
-            ),
-        };
+    /// A local file's job, checked now so a missing file fails before any download.
+    fn path(&self, path: &LocalPath, sha256: Option<Sha256>, at: &Location) -> Result<JobKey> {
+        let path = self.base.join(path.as_path());
+        sys::open_regular(&path).map_err(|error| crate::error::read(&path, error).at(at))?;
+        Ok(JobKey::Path(path, sha256))
+    }
+
+    /// Adds `job` once, remembering where the recipe first names it.
+    fn add(&mut self, job: JobKey, at: &Location) -> JobKey {
         let order = self.jobs.len();
-        self.jobs.entry(key.clone()).or_insert_with(|| FetchJob {
-            source,
+        self.jobs.entry(job.clone()).or_insert_with(|| FetchJob {
             at: at.clone(),
             order,
         });
-        Ok(key)
+        job
     }
 }
 
@@ -335,7 +392,7 @@ mod tests {
 
     #[test]
     fn shares_one_job_between_packages() {
-        let recipe = recipe("a: {inline: aGk=, to: /a}\nb: {inline: aGk=, to: /b}");
+        let recipe = recipe("a: {inline: hi, to: /a}\nb: {inline: hi, to: /b}");
         let plan = plan(&recipe, Path::new("."), None).unwrap();
         assert_eq!(plan.jobs.len(), 1);
         assert_eq!(plan.targets[0].packages.len(), 2);
@@ -343,7 +400,7 @@ mod tests {
 
     #[test]
     fn refuses_hooks_until_m2() {
-        let recipe = recipe("a: {inline: aGk=, to: /a, post: 'x'}");
+        let recipe = recipe("a: {inline: hi, to: /a, post: 'x'}");
         let error = plan(&recipe, Path::new("."), None).unwrap_err().to_string();
         assert!(error.contains("hooks arrive in M2"), "{error}");
         assert!(error.starts_with("sd › a"), "{error}");
@@ -363,14 +420,14 @@ mod tests {
 
     #[test]
     fn checks_recipe_paths_against_the_profile() {
-        let recipe = recipe("a: {inline: aGk=, to: '/a:b'}");
+        let recipe = recipe("a: {inline: hi, to: '/a:b'}");
         let error = plan(&recipe, Path::new("."), None).unwrap_err().to_string();
         assert!(error.contains("FAT32 cannot store"), "{error}");
     }
 
     #[test]
     fn plans_one_target_when_asked() {
-        let recipe = recipe("a: {inline: aGk=, to: /a}");
+        let recipe = recipe("a: {inline: hi, to: /a}");
         assert!(plan(&recipe, Path::new("."), Some("usb")).is_err());
         assert_eq!(
             plan(&recipe, Path::new("."), Some("sd"))

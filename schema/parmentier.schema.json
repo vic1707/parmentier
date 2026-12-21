@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Recipe",
-  "description": "A recipe as written.",
+  "description": "A recipe: the trees to build.",
   "type": "object",
   "properties": {
     "limits": {
@@ -24,14 +24,17 @@
       }
     }
   },
-  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": true
+  },
   "required": [
     "parmentier",
     "targets"
   ],
+  "unevaluatedProperties": false,
   "$defs": {
     "ArchivePath": {
-      "description": "A file's path inside the archive, as the archive lists it, such as uneoboot.dol or apps/x/boot.dol.",
+      "description": "A file's path inside the archive, as the archive lists it, such as\nuneoboot.dol or apps/x/boot.dol. It is read as a tree path, so it can\nnever leave the tree.",
       "type": "string",
       "not": {
         "pattern": "(^|/)\\.{1,2}(/|$)|^[A-Za-z]:"
@@ -39,11 +42,12 @@
       "pattern": "^[^/\\\\]+(/[^/\\\\]+)*$"
     },
     "AssetPattern": {
-      "description": "The asset's file name, or a glob (*, ?, [...], {a,b}) that must match exactly one asset of the release.",
+      "description": "The asset's file name, or a glob (*, ?, [...], {a,b}) that must match\nexactly one asset of the release.",
       "type": "string",
       "pattern": "^[A-Za-z0-9._+*?\\[\\]{},!-]+$"
     },
     "Base64": {
+      "description": "Bytes written in the recipe as base64. Whitespace is ignored.",
       "type": "string",
       "contentEncoding": "base64"
     },
@@ -54,9 +58,10 @@
     },
     "ByteSize": {
       "description": "A size in bytes, or with a unit, such as 8 GiB.",
-      "oneOf": [
+      "anyOf": [
         {
           "type": "integer",
+          "format": "uint64",
           "minimum": 1
         },
         {
@@ -91,7 +96,7 @@
       "pattern": "^[0-9a-fA-F]{40}$"
     },
     "DirPath": {
-      "description": "A folder in the tree, such as /switch/ or / for the root. Names are never empty, . or ..",
+      "description": "A folder in the tree, such as /switch/ or / for the root. Names are never\nempty, . or ..",
       "type": "string",
       "not": {
         "pattern": "(^|/)\\.{1,2}(/|$)"
@@ -99,7 +104,7 @@
       "pattern": "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$"
     },
     "Extract": {
-      "description": "Globs over the archive's paths (*, **, ?, [...], {a,b}; * stops at /), each to a folder. A matching file loses the folders its glob names before ** (or all of them without one). Files no glob matches are left out; a glob matching nothing, or a file matching two, is an error.",
+      "description": "Globs over the archive's paths (*, **, ?, [...], {a,b}; * stops at /),\neach to a folder. A matching file loses the folders its glob names before\n** (or all of them without one). Files no glob matches are left out; a glob\nmatching nothing, or a file matching two, is an error.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/DirPath"
@@ -111,294 +116,8 @@
         }
       }
     },
-    "File": {
-      "description": "A file of a package, placed at its key: a source, or one member of an archive source.",
-      "type": "object",
-      "properties": {
-        "github": {
-          "description": "An asset of a tagged GitHub release. sha256 is required when the release publishes no digest.",
-          "$ref": "#/$defs/GithubAsset"
-        },
-        "github_file": {
-          "description": "A file of a GitHub repository at a commit, checked against the commit. sha256 is optional.",
-          "$ref": "#/$defs/GithubFile"
-        },
-        "inline": {
-          "description": "The file itself, base64-encoded. sha256 is optional.",
-          "$ref": "#/$defs/Base64"
-        },
-        "inline_xz": {
-          "description": "The file xz-compressed, then base64-encoded (xz -c FILE | base64). sha256, optional, is the decompressed file's.",
-          "$ref": "#/$defs/Base64"
-        },
-        "member": {
-          "description": "The one file to take from the archive the source names, by its path in the archive. Place it with `to`.",
-          "$ref": "#/$defs/ArchivePath"
-        },
-        "newline": {
-          "description": "How a text source's lines end: lf (default) or crlf.",
-          "$ref": "#/$defs/Newline"
-        },
-        "path": {
-          "description": "A local file, relative to the recipe's folder. sha256 is optional.",
-          "$ref": "#/$defs/LocalPath"
-        },
-        "sha256": {
-          "description": "SHA-256 of the exact file (of the archive, with member), checked when given.",
-          "$ref": "#/$defs/Sha256"
-        },
-        "text": {
-          "description": "UTF-8 text. YAML's |, |- and |+ choose its trailing newlines. sha256, optional, covers the final bytes.",
-          "type": "string"
-        },
-        "transform": {
-          "description": "A Luau hook run on the file once it is fetched and checked.",
-          "$ref": "#/$defs/Hook"
-        },
-        "url": {
-          "description": "An HTTPS download. sha256 is required.",
-          "$ref": "#/$defs/HttpsUrl"
-        }
-      },
-      "additionalProperties": false,
-      "dependentSchemas": {
-        "github": {
-          "properties": {
-            "github_file": false,
-            "inline": false,
-            "inline_xz": false,
-            "path": false,
-            "text": false,
-            "url": false
-          }
-        },
-        "github_file": {
-          "properties": {
-            "github": false,
-            "inline": false,
-            "inline_xz": false,
-            "path": false,
-            "text": false,
-            "url": false
-          }
-        },
-        "inline": {
-          "properties": {
-            "github": false,
-            "github_file": false,
-            "inline_xz": false,
-            "path": false,
-            "text": false,
-            "url": false
-          }
-        },
-        "inline_xz": {
-          "properties": {
-            "github": false,
-            "github_file": false,
-            "inline": false,
-            "path": false,
-            "text": false,
-            "url": false
-          }
-        },
-        "member": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
-        },
-        "newline": {
-          "required": [
-            "text"
-          ]
-        },
-        "path": {
-          "properties": {
-            "github": false,
-            "github_file": false,
-            "inline": false,
-            "inline_xz": false,
-            "text": false,
-            "url": false
-          }
-        },
-        "sha256": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
-        },
-        "text": {
-          "properties": {
-            "member": false
-          }
-        },
-        "transform": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
-        },
-        "url": {
-          "allOf": [
-            {
-              "properties": {
-                "github": false,
-                "github_file": false,
-                "inline": false,
-                "inline_xz": false,
-                "path": false,
-                "text": false
-              }
-            },
-            {
-              "required": [
-                "sha256"
-              ]
-            }
-          ]
-        }
-      },
-      "oneOf": [
-        {
-          "required": [
-            "path"
-          ]
-        },
-        {
-          "required": [
-            "url"
-          ]
-        },
-        {
-          "required": [
-            "inline"
-          ]
-        },
-        {
-          "required": [
-            "inline_xz"
-          ]
-        },
-        {
-          "required": [
-            "text"
-          ]
-        },
-        {
-          "required": [
-            "github"
-          ]
-        },
-        {
-          "required": [
-            "github_file"
-          ]
-        }
-      ]
-    },
     "FilePath": {
-      "description": "A file's path in the tree, such as /bootloader/hekate_ipl.ini. A leading / means the root. Names are never empty, . or ..",
+      "description": "A file's path in the tree, such as /bootloader/hekate_ipl.ini. A leading /\nmeans the root. Names are never empty, . or ..",
       "type": "string",
       "not": {
         "pattern": "(^|/)\\.{1,2}(/|$)"
@@ -493,28 +212,33 @@
     },
     "Hook": {
       "description": "A Luau script: its text, or {path: FILE} for a file beside the recipe.",
-      "oneOf": [
+      "anyOf": [
         {
-          "type": "string",
-          "minLength": 1
+          "description": "The script, written in the recipe.",
+          "$ref": "#/$defs/Script"
         },
         {
-          "type": "object",
-          "properties": {
-            "path": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "path"
-          ]
+          "description": "A local file holding the script, relative to the recipe.",
+          "$ref": "#/$defs/HookFile"
         }
       ]
     },
+    "HookFile": {
+      "description": "A local file holding a hook's script.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the recipe's folder.",
+          "$ref": "#/$defs/LocalPath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
     "HttpsUrl": {
-      "description": "An HTTPS URL, with no user, password or fragment.",
+      "description": "An HTTPS URL, with no user, password or fragment. The only way to make\none checks it, so code that holds one never checks again.",
       "type": "string",
       "format": "uri",
       "pattern": "^https://[^@#/]+(/[^#]*)?$"
@@ -550,12 +274,222 @@
       "type": "string",
       "minLength": 1
     },
+    "Main": {
+      "description": "A package's main source, with its options and its placement.",
+      "oneOf": [
+        {
+          "description": "A local file, relative to the recipe's folder.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/LocalPath"
+            },
+            "sha256": {
+              "description": "Checked when given.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "description": "A Luau hook run on the file once it is fetched and checked.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "description": "An HTTPS download, which nothing but its SHA-256 vouches for.",
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "url": {
+              "$ref": "#/$defs/HttpsUrl"
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "url",
+            "sha256"
+          ]
+        },
+        {
+          "description": "UTF-8 text. YAML's |, |- and |+ choose its trailing newlines. Text is\nnever an archive: it only goes `to` a file.",
+          "type": "object",
+          "properties": {
+            "inline": {
+              "type": "string"
+            },
+            "newline": {
+              "description": "How the text's lines end: lf (default) or crlf.",
+              "$ref": "#/$defs/Newline"
+            },
+            "to": {
+              "$ref": "#/$defs/FilePath"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "inline",
+            "to"
+          ]
+        },
+        {
+          "description": "The file itself, base64-encoded.",
+          "type": "object",
+          "properties": {
+            "inline_b64": {
+              "$ref": "#/$defs/Base64"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "inline_b64"
+          ]
+        },
+        {
+          "description": "The file xz-compressed, then base64-encoded (xz -c FILE | base64).",
+          "type": "object",
+          "properties": {
+            "inline_xz": {
+              "$ref": "#/$defs/Base64"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "inline_xz"
+          ]
+        },
+        {
+          "description": "An asset of a tagged GitHub release. sha256 is required when the\nrelease publishes no digest, and to build offline.",
+          "type": "object",
+          "properties": {
+            "github": {
+              "$ref": "#/$defs/GithubAsset"
+            },
+            "sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "github"
+          ]
+        },
+        {
+          "description": "A file of a GitHub repository at a commit, checked against the commit.",
+          "type": "object",
+          "properties": {
+            "github_file": {
+              "$ref": "#/$defs/GithubFile"
+            },
+            "sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "github_file"
+          ]
+        }
+      ]
+    },
     "Name": {
+      "description": "A target or package name: lower-case ASCII letters, digits, `-`, `_` and\n`+`, starting with a letter or digit, at most 64 of them.",
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_+-]{0,63}$"
     },
     "Newline": {
-      "description": "How a `text` file's lines end.",
+      "description": "How an `inline` file's lines end.",
       "oneOf": [
         {
           "description": "`\\n`, as YAML reads it.",
@@ -569,709 +503,192 @@
         }
       ]
     },
+    "One": {
+      "description": "Exactly one of `T`'s variants.",
+      "$ref": "#/$defs/Source"
+    },
     "Package": {
-      "description": "A package: a main source and its placement, extra files, and hooks. Packages are placed in the order written.",
+      "description": "A package: a main source and its placement, extra files, and hooks.\nPackages are placed in the order written.",
       "type": "object",
       "properties": {
         "check": {
           "description": "A read-only Luau hook run last; error(msg) stops the build.",
-          "$ref": "#/$defs/Hook"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "collisions": {
           "description": "The collision policy for this package's files, instead of the target's.",
-          "$ref": "#/$defs/Collisions"
-        },
-        "extract": {
-          "description": "Place the archive's files chosen by globs.",
-          "$ref": "#/$defs/Extract"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Collisions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "files": {
           "description": "More files the package owns, by the path each is placed at.",
-          "type": "object",
+          "type": [
+            "object",
+            "null"
+          ],
           "additionalProperties": {
-            "$ref": "#/$defs/File"
+            "$ref": "#/$defs/One"
           },
           "minProperties": 1,
           "propertyNames": {
             "$ref": "#/$defs/FilePath"
           }
         },
-        "folder": {
-          "description": "Place one folder of the archive, chosen by a glob.",
-          "$ref": "#/$defs/Folder"
-        },
-        "github": {
-          "description": "An asset of a tagged GitHub release. sha256 is required when the release publishes no digest.",
-          "$ref": "#/$defs/GithubAsset"
-        },
-        "github_file": {
-          "description": "A file of a GitHub repository at a commit, checked against the commit. sha256 is optional.",
-          "$ref": "#/$defs/GithubFile"
-        },
-        "inline": {
-          "description": "The file itself, base64-encoded. sha256 is optional.",
-          "$ref": "#/$defs/Base64"
-        },
-        "inline_xz": {
-          "description": "The file xz-compressed, then base64-encoded (xz -c FILE | base64). sha256, optional, is the decompressed file's.",
-          "$ref": "#/$defs/Base64"
-        },
-        "member": {
-          "description": "The one file to take from the archive the source names, by its path in the archive. Place it with `to`.",
-          "$ref": "#/$defs/ArchivePath"
-        },
-        "newline": {
-          "description": "How a text source's lines end: lf (default) or crlf.",
-          "$ref": "#/$defs/Newline"
-        },
-        "path": {
-          "description": "A local file, relative to the recipe's folder. sha256 is optional.",
-          "$ref": "#/$defs/LocalPath"
-        },
         "post": {
           "description": "A Luau hook run once every package is placed.",
-          "$ref": "#/$defs/Hook"
-        },
-        "sha256": {
-          "description": "SHA-256 of the exact file (of the archive, with member), checked when given.",
-          "$ref": "#/$defs/Sha256"
-        },
-        "text": {
-          "description": "UTF-8 text. YAML's |, |- and |+ choose its trailing newlines. sha256, optional, covers the final bytes.",
-          "type": "string"
-        },
-        "to": {
-          "description": "Copy the main source (or its member) to this file.",
-          "$ref": "#/$defs/FilePath"
-        },
-        "transform": {
-          "description": "A Luau hook run on the file once it is fetched and checked.",
-          "$ref": "#/$defs/Hook"
-        },
-        "unpack": {
-          "description": "Unpack the whole archive (zip or RAR) into this folder; / for the root.",
-          "$ref": "#/$defs/DirPath"
-        },
-        "url": {
-          "description": "An HTTPS download. sha256 is required.",
-          "$ref": "#/$defs/HttpsUrl"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "additionalProperties": false,
-      "anyOf": [
+      "allOf": [
         {
-          "required": [
-            "path"
-          ]
-        },
-        {
-          "required": [
-            "url"
-          ]
-        },
-        {
-          "required": [
-            "inline"
-          ]
-        },
-        {
-          "required": [
-            "inline_xz"
-          ]
-        },
-        {
-          "required": [
-            "text"
-          ]
-        },
-        {
-          "required": [
-            "github"
-          ]
-        },
-        {
-          "required": [
-            "github_file"
-          ]
-        },
-        {
-          "required": [
-            "files"
-          ]
-        },
-        {
-          "required": [
-            "post"
-          ]
-        },
-        {
-          "required": [
-            "check"
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_b64"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            },
+            {
+              "required": [
+                "files"
+              ]
+            },
+            {
+              "required": [
+                "post"
+              ]
+            },
+            {
+              "required": [
+                "check"
+              ]
+            }
           ]
         }
       ],
-      "dependentSchemas": {
-        "extract": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Main"
         },
-        "folder": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
-        },
-        "github": {
-          "allOf": [
-            {
-              "properties": {
-                "github_file": false,
-                "inline": false,
-                "inline_xz": false,
-                "path": false,
-                "text": false,
-                "url": false
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "unpack"
-                  ]
-                },
-                {
-                  "required": [
-                    "extract"
-                  ]
-                },
-                {
-                  "required": [
-                    "folder"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        "github_file": {
-          "allOf": [
-            {
-              "properties": {
-                "github": false,
-                "inline": false,
-                "inline_xz": false,
-                "path": false,
-                "text": false,
-                "url": false
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "unpack"
-                  ]
-                },
-                {
-                  "required": [
-                    "extract"
-                  ]
-                },
-                {
-                  "required": [
-                    "folder"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        "inline": {
-          "allOf": [
-            {
-              "properties": {
-                "github": false,
-                "github_file": false,
-                "inline_xz": false,
-                "path": false,
-                "text": false,
-                "url": false
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "unpack"
-                  ]
-                },
-                {
-                  "required": [
-                    "extract"
-                  ]
-                },
-                {
-                  "required": [
-                    "folder"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        "inline_xz": {
-          "allOf": [
-            {
-              "properties": {
-                "github": false,
-                "github_file": false,
-                "inline": false,
-                "path": false,
-                "text": false,
-                "url": false
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "unpack"
-                  ]
-                },
-                {
-                  "required": [
-                    "extract"
-                  ]
-                },
-                {
-                  "required": [
-                    "folder"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        "member": {
-          "allOf": [
-            {
+        true
+      ],
+      "patternProperties": {
+        "^x-": true
+      },
+      "unevaluatedProperties": false
+    },
+    "Placement": {
+      "description": "Where a package's main source goes.",
+      "oneOf": [
+        {
+          "description": "Copy the file, or one `member` of the archive, to this path.",
+          "type": "object",
+          "properties": {
+            "member": {
+              "description": "The one file to take from the archive, by its path in the archive.",
               "anyOf": [
                 {
-                  "required": [
-                    "path"
-                  ]
+                  "$ref": "#/$defs/ArchivePath"
                 },
                 {
-                  "required": [
-                    "url"
-                  ]
-                },
-                {
-                  "required": [
-                    "inline"
-                  ]
-                },
-                {
-                  "required": [
-                    "inline_xz"
-                  ]
-                },
-                {
-                  "required": [
-                    "text"
-                  ]
-                },
-                {
-                  "required": [
-                    "github"
-                  ]
-                },
-                {
-                  "required": [
-                    "github_file"
-                  ]
+                  "type": "null"
                 }
               ]
             },
-            {
-              "required": [
-                "to"
-              ]
+            "to": {
+              "$ref": "#/$defs/FilePath"
             }
-          ]
-        },
-        "newline": {
+          },
           "required": [
-            "text"
+            "to"
           ]
         },
-        "path": {
-          "allOf": [
-            {
-              "properties": {
-                "github": false,
-                "github_file": false,
-                "inline": false,
-                "inline_xz": false,
-                "text": false,
-                "url": false
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "unpack"
-                  ]
-                },
-                {
-                  "required": [
-                    "extract"
-                  ]
-                },
-                {
-                  "required": [
-                    "folder"
-                  ]
-                }
-              ]
+        {
+          "description": "Unpack the whole archive (zip or RAR) into this folder; / for the root.",
+          "type": "object",
+          "properties": {
+            "unpack": {
+              "$ref": "#/$defs/DirPath"
             }
+          },
+          "required": [
+            "unpack"
           ]
         },
-        "sha256": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
+        {
+          "description": "Place the archive's files chosen by globs.",
+          "type": "object",
+          "properties": {
+            "extract": {
+              "$ref": "#/$defs/Extract"
             }
+          },
+          "required": [
+            "extract"
           ]
         },
-        "text": {
-          "allOf": [
-            {
-              "properties": {
-                "extract": false,
-                "folder": false,
-                "member": false,
-                "unpack": false
-              }
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "unpack"
-                  ]
-                },
-                {
-                  "required": [
-                    "extract"
-                  ]
-                },
-                {
-                  "required": [
-                    "folder"
-                  ]
-                }
-              ]
+        {
+          "description": "Place one folder of the archive, chosen by a glob.",
+          "type": "object",
+          "properties": {
+            "folder": {
+              "$ref": "#/$defs/Folder"
             }
-          ]
-        },
-        "to": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
-        },
-        "transform": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
-        },
-        "unpack": {
-          "anyOf": [
-            {
-              "required": [
-                "path"
-              ]
-            },
-            {
-              "required": [
-                "url"
-              ]
-            },
-            {
-              "required": [
-                "inline"
-              ]
-            },
-            {
-              "required": [
-                "inline_xz"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "github"
-              ]
-            },
-            {
-              "required": [
-                "github_file"
-              ]
-            }
-          ]
-        },
-        "url": {
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "properties": {
-                    "github": false,
-                    "github_file": false,
-                    "inline": false,
-                    "inline_xz": false,
-                    "path": false,
-                    "text": false
-                  }
-                },
-                {
-                  "required": [
-                    "sha256"
-                  ]
-                }
-              ]
-            },
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "to"
-                  ]
-                },
-                {
-                  "required": [
-                    "unpack"
-                  ]
-                },
-                {
-                  "required": [
-                    "extract"
-                  ]
-                },
-                {
-                  "required": [
-                    "folder"
-                  ]
-                }
-              ]
-            }
+          },
+          "required": [
+            "folder"
           ]
         }
-      }
+      ]
     },
     "Profile": {
       "description": "The filesystem a tree is for.",
@@ -1299,20 +716,288 @@
       "pattern": "^[A-Za-z0-9._+-]+/[A-Za-z0-9._+-]+$"
     },
     "RepoPath": {
-      "description": "A file's path as the repository or archive lists it, such as loader/loader.dol.",
+      "description": "A file's path in the repository, as the repository lists it, such as\nloader/loader.dol.",
       "type": "string",
       "not": {
         "pattern": "(^|/)\\.{1,2}(/|$)"
       },
       "pattern": "^[^/]+(/[^/]+)*$"
     },
+    "Script": {
+      "description": "A hook's Luau text.",
+      "type": "string",
+      "minLength": 1
+    },
     "Sha256": {
       "description": "SHA-256 of the exact file, as 64 hex digits.",
       "type": "string",
       "pattern": "^[0-9a-fA-F]{64}$"
     },
+    "Source": {
+      "description": "A file of a package's `files`, placed at its key: a source, or one\n`member` of an archive source.",
+      "anyOf": [
+        {
+          "description": "A local file, relative to the recipe's folder.",
+          "type": "object",
+          "properties": {
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArchivePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "path": {
+              "$ref": "#/$defs/LocalPath"
+            },
+            "sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "description": "An HTTPS download, which nothing but its SHA-256 vouches for.",
+          "type": "object",
+          "properties": {
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArchivePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sha256": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "url": {
+              "$ref": "#/$defs/HttpsUrl"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url",
+            "sha256"
+          ]
+        },
+        {
+          "description": "UTF-8 text. YAML's |, |- and |+ choose its trailing newlines.",
+          "type": "object",
+          "properties": {
+            "inline": {
+              "type": "string"
+            },
+            "newline": {
+              "$ref": "#/$defs/Newline"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "inline"
+          ]
+        },
+        {
+          "description": "The file itself, base64-encoded.",
+          "type": "object",
+          "properties": {
+            "inline_b64": {
+              "$ref": "#/$defs/Base64"
+            },
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArchivePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "inline_b64"
+          ]
+        },
+        {
+          "description": "The file xz-compressed, then base64-encoded (xz -c FILE | base64).",
+          "type": "object",
+          "properties": {
+            "inline_xz": {
+              "$ref": "#/$defs/Base64"
+            },
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArchivePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "inline_xz"
+          ]
+        },
+        {
+          "description": "An asset of a tagged GitHub release.",
+          "type": "object",
+          "properties": {
+            "github": {
+              "$ref": "#/$defs/GithubAsset"
+            },
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArchivePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "github"
+          ]
+        },
+        {
+          "description": "A file of a GitHub repository at a commit, checked against the commit.",
+          "type": "object",
+          "properties": {
+            "github_file": {
+              "$ref": "#/$defs/GithubFile"
+            },
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArchivePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "github_file"
+          ]
+        }
+      ]
+    },
     "Tag": {
-      "description": "The release's exact tag, such as v6.5.6.",
+      "description": "The release's exact tag, such as v6.5.6: letters, digits, `.`, `_`, `+`\nand `-`, so it goes into a URL as is. Floating tags wait for the lockfile.",
       "type": "string",
       "not": {
         "enum": [
@@ -1324,7 +1009,7 @@
       "pattern": "^[A-Za-z0-9._+-]+$"
     },
     "Target": {
-      "description": "A target as written.",
+      "description": "A tree to build.",
       "type": "object",
       "properties": {
         "collisions": {
@@ -1348,15 +1033,21 @@
           "$ref": "#/$defs/Profile"
         }
       },
-      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": true
+      },
       "required": [
         "profile",
         "packages"
-      ]
+      ],
+      "unevaluatedProperties": false
     },
     "Version": {
-      "description": "The recipe format's version.",
-      "const": 1
+      "description": "The recipe format's version: 1.",
+      "type": "integer",
+      "format": "uint64",
+      "const": 1,
+      "minimum": 0
     }
   }
 }

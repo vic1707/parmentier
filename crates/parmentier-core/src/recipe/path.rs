@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 //! Paths in the tree being built.
-use std::{borrow::Cow, fmt, path::PathBuf};
+use std::{fmt, path::PathBuf};
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 /// A path in the tree, relative to its root, as a list of names. Names are
@@ -121,9 +121,14 @@ impl fmt::Display for TreePath {
     }
 }
 
-/// A path that names a file: never the root.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+/// A file's path in the tree, such as /bootloader/hekate_ipl.ini. A leading /
+/// means the root. Names are never empty, . or ..
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
 #[serde(try_from = "String")]
+#[schemars(with = "String", extend(
+    "pattern" = "^/?[^/\\\\]+(/[^/\\\\]+)*$",
+    "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}
+))]
 pub struct FilePath(TreePath);
 
 impl FilePath {
@@ -150,24 +155,14 @@ impl fmt::Display for FilePath {
     }
 }
 
-impl JsonSchema for FilePath {
-    fn schema_name() -> Cow<'static, str> {
-        "FilePath".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "description": "A file's path in the tree, such as /bootloader/hekate_ipl.ini. A leading / means the root. Names are never empty, . or ..",
-            "type": "string",
-            "pattern": "^/?[^/\\\\]+(/[^/\\\\]+)*$",
-            "not": {"pattern": "(^|/)\\.{1,2}(/|$)"}
-        })
-    }
-}
-
-/// A path that names a folder: the root (`/`) included.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+/// A folder in the tree, such as /switch/ or / for the root. Names are never
+/// empty, . or ..
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
 #[serde(try_from = "String")]
+#[schemars(with = "String", extend(
+    "pattern" = "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$",
+    "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}
+))]
 pub struct DirPath(TreePath);
 
 impl DirPath {
@@ -187,21 +182,6 @@ impl TryFrom<String> for DirPath {
 impl fmt::Display for DirPath {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
-    }
-}
-
-impl JsonSchema for DirPath {
-    fn schema_name() -> Cow<'static, str> {
-        "DirPath".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "description": "A folder in the tree, such as /switch/ or / for the root. Names are never empty, . or ..",
-            "type": "string",
-            "pattern": "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$",
-            "not": {"pattern": "(^|/)\\.{1,2}(/|$)"}
-        })
     }
 }
 

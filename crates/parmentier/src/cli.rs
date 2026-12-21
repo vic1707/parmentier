@@ -210,11 +210,7 @@ fn print_plan(plan: &Plan) {
     for target in &plan.targets {
         for package in &target.packages {
             for placement in &package.placements {
-                let source = plan
-                    .jobs
-                    .get(&placement.job)
-                    .map(|job| job.source.to_string())
-                    .unwrap_or_default();
+                let source = &placement.job;
                 let member = placement
                     .member
                     .as_ref()

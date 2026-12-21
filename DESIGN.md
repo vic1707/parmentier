@@ -62,6 +62,18 @@ A recipe is one YAML document. YAML anchors are allowed, and are the way to
 share a source between targets. Merge keys (`<<`), custom tags and multiple
 documents are not, as in wiiform's `yaml.rs`.
 
+The recipe, each target and each package also take keys of your own, which
+start with `x-`. parmentier ignores them. They hold notes, such as the
+firmware a card was made for, and anchors to share:
+
+```yaml
+x-firmware: { version: 19.0.1 }
+targets:
+  sd:
+    x-device: 64 GB card
+    profile: fat32
+```
+
 ### 2.1 Top level
 
 ```yaml
@@ -103,7 +115,7 @@ A package is a name and up to four parts:
 
 | Part           | Keys                                                           | Meaning                                                                                                                                                 |
 | -------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Main source    | One source key, `sha256`, `member`, `newline`, `transform`     | The package's main file, usually an archive.                                                                                                           |
+| Main source    | One source key, and the keys that source takes (see 2.4)       | The package's main file, usually an archive.                                                                                                           |
 | Placement      | One of `to`, `unpack`, `extract`, `folder`                      | Where the main source goes. Required with a main source: there is no default.                                                                           |
 | Extra files    | `files: { <path>: <file> }`                                    | More files the package owns, each at its own path. A file is a source with `sha256`, `member`, `newline` and `transform`, placed with `to` at its key. |
 | Hooks          | `post`, `check`                                                | Luau scripts that run once all packages are placed (see [Hooks](#10-hooks)).                                                                           |
@@ -135,11 +147,15 @@ stops the build: "package fusee: fusee.bin is not a zip or RAR archive: use
 | ------------- | --------------------------------------------- | --------------------------------------------------------- | ---------------- |
 | `path`        | Local path, relative to the recipe's folder   | Optional; checked when given                              | Yes              |
 | `url`         | HTTPS URL                                     | **Required**                                              | Yes              |
-| `inline`      | The file, base64                              | Optional                                                  | Yes              |
-| `inline_xz`   | The file xz-compressed, then base64           | Optional; covers the decompressed file                    | Yes              |
-| `text`        | UTF-8 text                                    | Optional; covers the final bytes, after `newline`         | No               |
+| `inline`      | UTF-8 text, with `newline`                    | None: the recipe holds the bytes                          | No               |
+| `inline_b64`  | The file, base64                              | None                                                      | Yes              |
+| `inline_xz`   | The file xz-compressed, then base64           | None                                                      | Yes              |
 | `github`      | `{repo, tag, asset}`, a release asset         | Required only when the release publishes no digest        | Yes              |
 | `github_file` | `{repo, commit, path, branch?}`, a repo file  | Optional; the commit's git blob hash is always checked    | Yes              |
+
+A key a source does not take is refused: `sha256` beside `inline`, `newline`
+beside `path`, `member` beside `unpack`. Text is never an archive, so an
+`inline` main source only goes `to` a file.
 
 When `sha256` is given, it must match. When GitHub publishes a digest and the
 recipe gives a `sha256` too, the two must agree. With `member`, `sha256` is the
@@ -170,12 +186,12 @@ bootmii-sd-files:
   unpack: /
 ```
 
-**inline** and **inline_xz**
+**inline_b64** and **inline_xz**
 
 ```yaml
 hello:
   files:
-    /hello.txt: { inline: SGVsbG8K }
+    /hello.txt: { inline_b64: SGVsbG8K }
 payload:
   inline_xz: /Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj…   # xz -c FILE | base64
   member: payload.bin                            # the decompressed file is an archive
@@ -184,7 +200,7 @@ payload:
 
 Whitespace inside the base64 is ignored, as in wiiform.
 
-**text**
+**inline**
 
 ```yaml
 sys-patch:
@@ -192,7 +208,7 @@ sys-patch:
   unpack: /
   files:
     /config/sys-patch/config.ini:
-      text: |
+      inline: |
         [options]
         patch_sysmmc=1   ; 1=(default) patch sysmmc, 0=don't patch sysmmc
         patch_emummc=1   ; 1=(default) patch emummc, 0=don't patch emummc
@@ -210,11 +226,11 @@ no option for them:
 | `\|-`     | None                                 |
 | `\|+`     | All the blank lines at the end, kept |
 
-`newline: crlf` turns every LF into CRLF after YAML is read. The `sha256`, when
-given, covers the bytes after that. There is no templating. A file whose
-content depends on other files comes from a `post` hook.
+`newline: crlf` turns every LF into CRLF after YAML is read. There is no
+templating. A file whose content depends on other files comes from a `post`
+hook.
 
-A static file belongs in `files` as `text`, not in a hook. It is shorter,
+A static file belongs in `files` as `inline`, not in a hook. It is shorter,
 needs no sandbox, and the schema checks it.
 
 **github**
@@ -308,7 +324,7 @@ pplus-app:
   folder: { from: "*/apps/project+", to: /apps/project+/ }
 ```
 
-`unpack`, `extract` and `folder` need an archive: a zip or a RAR. A `text`
+`unpack`, `extract` and `folder` need an archive: a zip or a RAR. An `inline`
 main source, or one with `member`, only takes `to`, and needs it.
 
 ### 2.6 Hooks in the recipe
@@ -389,7 +405,7 @@ targets:
         unpack: /
         files:
           /config/sys-patch/config.ini:
-            text: |
+            inline: |
               [options]
               patch_sysmmc=1   ; 1=(default) patch sysmmc, 0=don't patch sysmmc
               patch_emummc=1   ; 1=(default) patch emummc, 0=don't patch emummc
@@ -432,7 +448,15 @@ Renovate.
 
 Every rule a type can carry lives in a type, so the rest of the code never
 checks it again. Checked values keep their type all the way through: fetch
-jobs are keyed by them, and the HTTPS client takes an `HttpsUrl`, not a string:
+jobs are keyed by them, and the HTTPS client takes an `HttpsUrl`, not a string.
+
+A newtype over a string or a URL is an [nnn](https://crates.io/crates/nnn)
+newtype: its rules are validators with their messages, and nnn writes the
+constructor, `Deserialize` and the error type. A type that parses into
+something else, such as `Sha256` into bytes, is `#[serde(try_from = "String")]`
+with a derived schema. No type has a hand-written `Deserialize` or schema,
+except `Entries`, the ordered map with key positions, and the three helpers of
+[3.2](#32-from-yaml-to-types).
 
 | Type           | Rule                                                                                              | Origin                        |
 | -------------- | ------------------------------------------------------------------------------------------------- | ----------------------------- |
@@ -449,72 +473,86 @@ jobs are keyed by them, and the HTTPS client takes an `HttpsUrl`, not a string:
 | `TreePath`     | A relative path in the tree (see [8.2](#82-paths))                                                | wiiform `device/card_path.rs` |
 | `FilePath`     | A `TreePath` that is not the root                                                                 | New                           |
 | `DirPath`      | A `TreePath`, root allowed                                                                        | New                           |
-| `GlobPattern`  | A compiled `globset` glob with `literal_separator`                                                | wiiform `device/extract.rs`   |
-| `Name`         | A target, package or module name                                                                  | New                           |
+| `FolderGlob`   | A `globset` glob with `literal_separator`, checked when read                                      | wiiform `device/extract.rs`   |
+| `Name`         | A target or package name                                                                          | New                           |
+| `Version`      | The format version: exactly 1                                                                     | New                           |
 | `ByteSize`     | `8 GiB`, `256 MiB`, or a plain number of bytes; never 0                                           | New                           |
 
-Each source is an enum variant holding only its own fields. A `url` variant
-holds a `Sha256`, not an `Option<Sha256>`. A text file holds its newline mode
-and has no `member`:
+The types follow the recipe's shape. Each variant holds only the keys it
+takes, so a few fields are written twice rather than checked at run time:
 
 ```rust
 pub struct Package {
-    pub main: Option<Main>,
-    pub files: Vec<(FilePath, File)>,          // recipe order
+    _extensions: Extensions<Main>,                 // x- keys; refuses unknown keys first
+    pub main: Implicit<Main>,                      // flattened: the source's keys sit in the package
+    pub files: Option<Entries<FilePath, One<Source>>>,
     pub post: Option<Hook>,
     pub check: Option<Hook>,
     pub collisions: Option<Collisions>,
 }
 pub enum Main {
-    Archive { source: FileSource, op: ArchiveOp, transform: Option<Hook> },   // unpack, extract, folder; no member
-    File { file: File, to: FilePath },                                                      // `to`, a member, or text
+    Path { path: LocalPath, sha256: Option<Sha256>, transform: Option<Hook>, placement: One<Placement> },
+    Url { url: HttpsUrl, sha256: Sha256, transform: Option<Hook>, placement: One<Placement> },
+    Inline { inline: String, newline: Newline, transform: Option<Hook>, to: FilePath },
+    InlineB64 { inline_b64: Base64, transform: Option<Hook>, placement: One<Placement> },
+    InlineXz { inline_xz: Base64, transform: Option<Hook>, placement: One<Placement> },
+    Github { github: GithubAsset, sha256: Option<Sha256>, transform: Option<Hook>, placement: One<Placement> },
+    GithubFile { github_file: GithubFile, sha256: Option<Sha256>, transform: Option<Hook>, placement: One<Placement> },
 }
-pub enum File {
-    Source { source: FileSource, member: Option<ArchivePath>, transform: Option<Hook> },
-    Text { text: String, newline: Newline, sha256: Option<Sha256>, transform: Option<Hook> },
+pub enum Placement {
+    To { to: FilePath, member: Option<ArchivePath> },
+    Unpack { unpack: DirPath },
+    Extract { extract: Extract },
+    Folder { folder: Folder },
 }
-pub enum FileSource {
-    Path { path: LocalPath, sha256: Option<Sha256> },
-    Url { url: HttpsUrl, sha256: Sha256 },
-    Inline { bytes: Vec<u8>, sha256: Option<Sha256> },
-    InlineXz { compressed: Vec<u8>, sha256: Option<Sha256> },
-    Github { repo: RepoName, tag: Tag, asset: AssetPattern, sha256: Option<Sha256> },
-    GithubFile { repo: RepoName, commit: Commit, path: RepoPath, branch: Option<Branch>, sha256: Option<Sha256> },
-}
-pub enum ArchiveOp { Unpack(DirPath), Extract(Extract), Folder(Folder), Custom(Arc<dyn Place>) }
+pub enum Source { /* Main's seven variants, with `member` instead of a placement; `Inline` has none */ }
 ```
 
-`ArchiveOp::Custom` exists only in packages a Generator makes. A recipe cannot
-spell it.
+The plan turns a source into a `JobKey`, which holds what fetching needs:
+a resolved local path, the inline bytes, a URL, a GitHub asset or file, and
+the recipe's `sha256`. Equal keys are fetched once.
+
+A Generator's custom placement exists only in packages a Generator makes. A
+recipe cannot spell it.
 
 ### 3.2 From YAML to types
 
-wiiform puts `#[serde(flatten)]` beside `deny_unknown_fields` and collects
-unknown keys by hand. parmentier avoids `flatten` entirely:
+serde-saphyr reads the recipe straight into the types above. There is no raw
+step. Three small helpers in `recipe/keyed.rs` let an enum's keys sit beside
+other keys, as a package's source, options and placement do:
 
-1. serde-saphyr reads each package and each file into a raw struct. A raw
-   struct lists every possible key as an `Option`, with `deny_unknown_fields`.
-   Each value is wrapped in `serde_saphyr::Spanned`, so its line and column are
-   known. Package and file maps are read in document order.
-2. `TryFrom` turns raw structs into the types above and checks the
-   combinations. Its errors name the key and its line: "line 14: `newline` only
-   applies to a `text` source", or "line 9: give only one of `to`, `unpack`,
-   `extract`, `folder`".
+- `Implicit<T>` reads the keys `T` takes, finds the one tag key present
+  (`url`, `to`…), and reads that variant as a struct that refuses keys it does
+  not take. No tag means none; two tags is an error: "give only one placement:
+  `to` or `unpack`". Unlike an `Option`, an error inside is reported, never
+  read as "none".
+- `One<T>` is the same, required: "give a source: one of path, url, …".
+- `Extensions<K>` comes first in a struct. It ignores `x-` keys and refuses
+  any other key not in `K`: "unknown key `unpakc`: your own keys start with
+  x-". Being first, a typo is named before the source or placement is read.
+
+Other errors are serde's own: "missing field `sha256`", "unknown field
+`member`, expected one of …".
+
+Trade-off: serde reads flattened keys from a copy that keeps no position. An
+error in a package's source, options or placement names the package's line;
+an error in `files`, a hook, or any other key names its exact line. A parse
+error names the line, not the target and package; plan and build errors name
+both.
+
+One rule is not a type: a package must do something (a source, `files`, or a
+hook). `Recipe::parse` checks it after reading.
 
 This step is pure. It reads no file and opens no connection.
 
 ### 3.3 The schema
 
-The JSON Schema comes from the typed model through `schemars`. One transform,
-which generalizes wiiform's `schema::sha256_for_url`, emits sources as a
-`oneOf`:
-
-- one branch per source, listing only that source's keys, with
-  `additionalProperties: false`;
-- `required: [sha256]` on the `url` branch;
-- in a package, `to` required beside `member` or `text`, and archive ops
-  forbidden there;
-- a hook as either Luau text or `{path}`.
+The JSON Schema (draft 2020-12) is derived from the same types by `schemars`.
+A main source's variants become a `oneOf` with no `additionalProperties` of
+their own; the package's `unevaluatedProperties: false` then refuses any key
+no matched variant took. So a source with a stray key, two sources, or two
+placements match nothing. The recipe, targets and packages allow `x-` keys
+through `patternProperties`.
 
 Two rules stay outside the schema, because only the network knows them: a
 `github` asset's need for `sha256`, and a glob matching exactly one asset.
@@ -525,8 +563,8 @@ wiiform recipes already use. Two tests guard it:
 
 - **Staleness**: the committed file equals the generated one, as in wiiform.
 - **Agreement**: a corpus of accepted and refused recipes goes through both the
-  parser and the `jsonschema` validator. Wherever the schema can state a rule,
-  both must agree. Each corpus file says which rule it tests.
+  parser and the `jsonschema` validator. Both must agree on every recipe. Each
+  refused recipe says which rule it tests.
 
 With Generators registered, the schema is generated at run time from the
 `Registry`. Each Generator adds its key's fragment to the target.
@@ -614,7 +652,7 @@ hash" until M3 adds a lockfile. It seeds `math.random`.
 
 With `--offline`, every job must already be in the cache:
 
-- `path`, `inline`, `inline_xz` and `text` need nothing.
+- `path`, `inline`, `inline_b64` and `inline_xz` need nothing.
 - `url` needs its blob, found by its `sha256`.
 - `github` needs a `sha256` in the recipe (or, in M3, the lock) and its blob.
   An asset glob cannot be resolved offline without the lock.
@@ -633,7 +671,8 @@ With `--offline`, every job must already be in the cache:
 | `error.rs`             | New. `thiserror` types and `Location`.                                                                                                                                                                |
 | `yaml.rs`              | Ported from `yaml.rs`: the serde-saphyr options and budget.                                                                                                                                            |
 | `recipe/mod.rs`        | New: `Recipe`, `Target`, `Limits`.                                                                                                                                                                     |
-| `recipe/package.rs`    | New: `Package`, `Main`, `File`, and their raw forms. The loose `files` map is modelled on `device/app.rs` (`Content::Files`, `LooseFile`).                                                            |
+| `recipe/package.rs`    | New: `Package`, `Main`, `Placement`, `Source`. The loose `files` map is modelled on `device/app.rs` (`Content::Files`, `LooseFile`).                                                                   |
+| `recipe/keyed.rs`      | New: `Implicit`, `One` and `Extensions`, for an enum's keys beside other keys, and `x-` keys (see [3.2](#32-from-yaml-to-types)).                                                                       |
 | `recipe/source.rs`     | Ported from `source.rs` (the `Source` enum, its `Display`, `base64`) and `github.rs` (`Asset`, `RepoFile`, `Commit`, `plain`, `name_part`).                                                          |
 | `recipe/path.rs`       | Ported from `device/card_path.rs` (`CardPath` becomes `TreePath`). The character rules move to `profile.rs`.                                                                                          |
 | `recipe/op.rs`         | Ported from `device/bundle.rs` (`Placement`), `device/extract.rs` (`Extract`) and `device/app/folder.rs` (`Folder`).                                                                                  |
@@ -1179,6 +1218,9 @@ manifest. The next sync sees the half-written files as user changes and
 reports them, so nothing is lost silently. Per-package ownership lets `sync`
 report changes by package: "sphaira 1.1.4 → 1.1.5: 2 files replaced".
 
+Before writing `sync`, look at rsync-like crates for the diff and the
+transfer (licenses: permissive only, see [16](#16-licenses-of-dependencies)).
+
 ### 18.3 Output formats
 
 `build --format dir|zip|fat32-image`. `dir` is the default.
@@ -1195,6 +1237,18 @@ report changes by package: "sphaira 1.1.4 → 1.1.5: 2 files replaced".
   reproducible.
 
 Both formats are written to a temporary file and renamed, like `dir`.
+
+### 18.4 Format versions
+
+Every recipe is `parmentier: 1` until a release changes the format. Nothing is
+released, so format 1 changes freely until then.
+
+[serde-versioning](https://crates.io/crates/serde-versioning) was considered
+for later formats. It tries each version on the whole document. That loses
+every line number, and a recipe broken for the new format could be read as an
+older one without a word. Instead, `parmentier:` picks the version, and each
+older format converts to the next with `TryFrom`, the chain idea
+serde-versioning uses.
 
 ## 19. Decision log
 
@@ -1237,6 +1291,11 @@ Answers so far. Any of them can be reopened.
 | M1  | `ring`                            | rustls 0.23.48 deprecates `ring::default_provider` for lacking post-quantum key exchange. Kept per N7: its replacement, aws-lc-rs, is outside the license allow list.       |
 | M1  | posix on a case-blind disk        | A posix tree whose paths differ only by case cannot be written to a folder that ignores case, such as macOS's default. The build stops with an error naming the path.        |
 | M1  | Fetch errors                      | Sources are fetched four at a time. The error reported is the one the recipe names first.                                                                                    |
+| M1  | Types and flatten                 | Types read the recipe directly, with flattened sources (see [3.2](#32-from-yaml-to-types)). Positions inside a package's own keys are the package's line. Fewer types win.  |
+| M1  | `x-` keys                         | Allowed on the recipe, targets and packages, and ignored.                                                                                                                    |
+| M1  | Inline sources                    | `inline` is text, `inline_b64` and `inline_xz` are bytes. None takes `sha256`: the recipe holds the bytes.                                                                  |
+| M1  | `sha256` per source               | Required on `url`, optional on `path`, `github` and `github_file`, refused on inline sources.                                                                                 |
+| M1  | Versioning                        | Stays 1. serde-versioning deferred (see [18.4](#184-format-versions)).                                                                                                      |
 
 The brief asked for hooks declared with the full source model, `with`
 parameters, and `require` of declared modules. N4 drops modules and

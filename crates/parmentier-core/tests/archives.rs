@@ -400,7 +400,7 @@ fn collisions_follow_the_policy() {
     let work = Workspace::new();
     work.build(
         "posix",
-        "a: {inline: MQ==, to: /f}\nb: {inline: Mg==, to: /f, collisions: overwrite}",
+        "a: {inline_b64: MQ==, to: /f}\nb: {inline_b64: Mg==, to: /f, collisions: overwrite}",
     )
     .unwrap();
     assert_eq!(files(&work.out())["f"], b"2");
@@ -410,7 +410,7 @@ fn collisions_follow_the_policy() {
     let work = Workspace::new();
     work.build(
         "posix",
-        "a: {inline: MQ==, to: /f}\nb: {inline: Mg==, to: /f, collisions: keep_first}",
+        "a: {inline_b64: MQ==, to: /f}\nb: {inline_b64: Mg==, to: /f, collisions: keep_first}",
     )
     .unwrap();
     assert_eq!(files(&work.out())["f"], b"1");
@@ -418,14 +418,14 @@ fn collisions_follow_the_policy() {
     let work = Workspace::new();
     let error = work.fails(
         "posix",
-        "a: {inline: MQ==, to: /f, collisions: error}\nb: {inline: Mg==, to: /f, collisions: error}",
+        "a: {inline_b64: MQ==, to: /f, collisions: error}\nb: {inline_b64: Mg==, to: /f, collisions: error}",
     );
     assert!(error.contains("a and b both place /f"), "{error}");
     assert!(error.starts_with("t › b"), "{error}");
     // Identical files are fine under error.
     work.build(
         "posix",
-        "a: {inline: MQ==, to: /f}\nb: {inline: MQ==, to: /f, collisions: error}",
+        "a: {inline_b64: MQ==, to: /f}\nb: {inline_b64: MQ==, to: /f, collisions: error}",
     )
     .unwrap();
 }
@@ -433,8 +433,7 @@ fn collisions_follow_the_policy() {
 #[test]
 fn case_matters_on_posix_only() {
     let work = Workspace::new();
-    let packages =
-        "a: {inline: MQ==, to: /Boot.ini}\nb: {inline: Mg==, to: /boot.INI, collisions: error}";
+    let packages = "a: {inline_b64: MQ==, to: /Boot.ini}\nb: {inline_b64: Mg==, to: /boot.INI, collisions: error}";
     match work.build("posix", packages) {
         Ok(_) => assert_eq!(files(&work.out()).len(), 2),
         // The folder the test runs in may ignore case, as macOS's usually does.
@@ -451,7 +450,7 @@ fn one_package_never_places_a_path_twice() {
     work.file("a.zip", &zip(&[("f", b"1")]));
     let error = work.fails(
         "posix",
-        "a:\n  path: a.zip\n  unpack: /\n  collisions: overwrite\n  files:\n    /f: {inline: Mg==}",
+        "a:\n  path: a.zip\n  unpack: /\n  collisions: overwrite\n  files:\n    /f: {inline_b64: Mg==}",
     );
     assert!(error.contains("a places two files at /f"), "{error}");
 }
@@ -461,7 +460,7 @@ fn a_path_is_a_file_or_a_folder() {
     let work = Workspace::new();
     let error = work.fails(
         "posix",
-        "a: {inline: MQ==, to: /x}\nb: {inline: Mg==, to: /x/y}",
+        "a: {inline_b64: MQ==, to: /x}\nb: {inline_b64: Mg==, to: /x/y}",
     );
     assert!(error.contains("needs /x to be a folder"), "{error}");
 }
@@ -494,7 +493,7 @@ fn text_files_take_their_line_ends() {
     let work = Workspace::new();
     work.build(
         "posix",
-        "a:\n  files:\n    /lf: {text: \"a\\nb\\n\"}\n    /crlf: {text: \"a\\nb\\n\", newline: crlf}",
+        "a:\n  files:\n    /lf: {inline: \"a\\nb\\n\"}\n    /crlf: {inline: \"a\\nb\\n\", newline: crlf}",
     )
     .unwrap();
     let files = files(&work.out());

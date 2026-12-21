@@ -15,6 +15,9 @@ use reqwest::{
 };
 use rustls::{ClientConfig, RootCertStore, pki_types::CertificateDer};
 
+use nnn::{NNNewType as _, nnn};
+use url::Url;
+
 use crate::recipe::source::HttpsUrl;
 
 /// The certificates a connection trusts.
@@ -29,26 +32,27 @@ pub enum Roots {
 
 /// An HTTPS URL ending with `/`, which relative paths extend. Without the
 /// `/`, joining would replace its last part instead.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, derive_more::Display),
+    nnn_derive(TryFrom, Deref),
+    validators(
+        predicate(with = |url: &HttpsUrl| url.path().ends_with('/') && url.query().is_none(), error_name = NotABase)
+            => "a base URL ends with / and has no query",
+    ),
+)]
 pub struct BaseUrl(HttpsUrl);
 
 impl BaseUrl {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let url = HttpsUrl::try_from(text.to_owned())?;
-        if !url.as_url().path().ends_with('/') || url.as_url().query().is_some() {
-            return Err(format!("{text}: a base URL ends with / and has no query"));
-        }
-        Ok(Self(url))
+        let url: HttpsUrl = text.parse().map_err(|error| format!("{text}: {error}"))?;
+        Self::try_new(url).map_err(|error| format!("{text}: {error}"))
     }
 
     /// `path` below this URL. The result is still below it, whatever `path` holds.
     pub(crate) fn join(&self, path: &str) -> Result<HttpsUrl, Failure> {
-        let joined = self
-            .0
-            .as_url()
-            .join(path)
+        let joined = Url::join(self, path)
             .map_err(|error| format!("cannot make a URL of {self} and {path}: {error}"))?;
-        let joined = HttpsUrl::try_from(joined)?;
+        let joined = HttpsUrl::try_new(joined).map_err(|error| format!("{path}: {error}"))?;
         if self.holds(&joined) {
             Ok(joined)
         } else {
@@ -58,13 +62,7 @@ impl BaseUrl {
 
     /// Whether `url` is below this URL.
     fn holds(&self, url: &HttpsUrl) -> bool {
-        url.as_str().starts_with(self.0.as_str())
-    }
-}
-
-impl std::fmt::Display for BaseUrl {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(formatter)
+        url.as_str().starts_with(self.as_str())
     }
 }
 
@@ -143,7 +141,7 @@ impl Http {
             .redirect(Policy::custom(|attempt| {
                 if attempt.previous().len() > 5 {
                     attempt.error("more than five redirects")
-                } else if HttpsUrl::try_from(attempt.url().clone()).is_ok() {
+                } else if HttpsUrl::try_new(attempt.url().clone()).is_ok() {
                     attempt.follow()
                 } else {
                     attempt.error("redirected to a URL that is not plain HTTPS")
@@ -159,7 +157,7 @@ impl Http {
     }
 
     fn response(&self, url: &HttpsUrl) -> Result<Response, Failure> {
-        let mut request = self.client.get(url.as_url().clone());
+        let mut request = self.client.get(Url::clone(url));
         // Only URLs under the API's own URL are the API's: the token goes nowhere else.
         let is_api = self.transport.github_api.holds(url);
         if is_api {
