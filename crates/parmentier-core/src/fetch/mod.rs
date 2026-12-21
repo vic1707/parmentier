@@ -39,8 +39,8 @@ pub enum Network<'a> {
     Online(&'a Transport),
 }
 
-/// Fetches every job of the plan, a few at a time. The first failure in
-/// plan order is reported.
+/// Fetches every job of the plan, a few at a time. The failure the recipe
+/// names first is reported.
 pub fn fetch(
     plan: &Plan,
     cache: &Cache,
@@ -57,7 +57,8 @@ pub fn fetch(
         ),
         Network::Online(_) => None,
     };
-    let jobs: Vec<(&JobKey, &FetchJob)> = plan.jobs.iter().collect();
+    let mut jobs: Vec<(&JobKey, &FetchJob)> = plan.jobs.iter().collect();
+    jobs.sort_by_key(|(_, job)| job.order);
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<Option<Result<Blob>>>> =
         Mutex::new(jobs.iter().map(|_| None).collect());

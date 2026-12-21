@@ -45,22 +45,17 @@ pub struct Readers {
 }
 
 impl Readers {
-    /// Copies `blob` to `out` and returns its SHA-256. A whole file must still
-    /// have the SHA-256 it was verified with, and a member the size its archive
-    /// states: a file that changed since is refused.
+    /// Copies `blob` to `out` and returns the SHA-256 of what was copied. A
+    /// whole file is trusted as verified when fetched, as the cache trusts its
+    /// names (`parm cache verify` re-hashes them). A zip member must hold the
+    /// size its archive states, which the archive's limits bounded.
     pub fn copy(&mut self, blob: &Blob, out: &mut dyn Write) -> Result<Sha256, String> {
         let mut hashed = Hashed::new(out);
         match blob {
-            Blob::File { path, size, sha256 } => {
+            Blob::File { path, .. } => {
                 let mut file = File::open(path).map_err(|error| failed(path, &error))?;
                 io::copy(&mut file, &mut hashed).map_err(|error| failed(path, &error))?;
-                let (_, actual, written) = hashed.finish();
-                if actual != *sha256 || written != *size {
-                    return Err(format!(
-                        "{} changed since it was verified: run `parm cache verify`",
-                        path.display()
-                    ));
-                }
+                let (_, actual, _) = hashed.finish();
                 Ok(actual)
             }
             Blob::ZipMember {

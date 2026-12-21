@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=../schema/parmentier.schema.json
+#
+# A Nintendo Switch SD card: Atmosphère and hekate, with a few homebrew.
+# Every source is pinned by its SHA-256, so the card builds offline once the
+# cache holds the files. The Renovate comments are optional.
+parmentier: 1
+targets:
+  sd:
+    profile: fat32
+    collisions: error
+    packages:
+      atmosphere:
+        # renovate: datasource=github-releases depName=Atmosphere-NX/Atmosphere
+        github: { repo: Atmosphere-NX/Atmosphere, tag: 1.12.3, asset: "atmosphere-*+hbl-2.4.5+hbmenu-3.6.1.zip" }
+        sha256: 1620efbe44ac8a5544457fbfdf77f4aedb15fc24f11b8893ad0c16dc5ad52146
+        unpack: /
+        files:
+          /bootloader/payloads/fusee.bin:
+            github: { repo: Atmosphere-NX/Atmosphere, tag: 1.12.3, asset: fusee.bin }
+            sha256: db98505aa13e53f84db5e32f1c5be6fe14172ac2604f2a88102da685cf565f7a
+      hekate:
+        # renovate: datasource=github-releases depName=CTCaer/hekate
+        github: { repo: CTCaer/hekate, tag: v6.5.6, asset: "hekate_ctcaer_*_Nyx_1.9.5.zip" }
+        sha256: 879d539350d830c6afb4d8f6baf5a7c604dc63c162899074e38441a663a47cf7
+        unpack: /
+        files:
+          /bootloader/hekate_ipl.ini:
+            url: https://switch.hacks.guide/files/emu/hekate_ipl.ini
+            sha256: 08f1a17a588caabd06cddb7d6342284589ddba253e23745ab03a27c3e2ec4685
+      bootlogos:
+        url: https://switch.hacks.guide/files/bootlogos.zip
+        sha256: f012711e9c027d5aef4110eeab44d073b57817841c9b0331d720e14fd554b423
+        unpack: /
+      emummc:
+        # 90DNS: keeps emuMMC away from Nintendo's servers.
+        files:
+          /atmosphere/hosts/emummc.txt:
+            url: https://nintendohomebrew.com/assets/emummc.txt
+            sha256: 51c031bbde08df34bd8ebc859b9bb8b635cd406d9fb57f83f17b25b88fdc04b1
+      lockpick-rcm:
+        # renovate: datasource=github-releases depName=sthetix/Lockpick_RCM_Pro
+        github: { repo: sthetix/Lockpick_RCM_Pro, tag: 2.2.0, asset: "Lockpick_RCM_Pro-*.zip" }
+        sha256: 41011c1d018ca359dca6bd52b460cf5e52fb38d574b028958b876967cb13f577
+        unpack: /
+      sphaira:
+        # renovate: datasource=github-releases depName=NaGaa95/sphaira
+        github: { repo: NaGaa95/sphaira, tag: 1.1.4, asset: sphaira.zip }
+        sha256: 1f136a006a60877e5cbf08fe787548ca2c4c980e3cd77fda2b58526fb3c5b528
+        extract: { "switch/**": /switch/, "config/**": /config/ }
+      sys-patch:
+        # renovate: datasource=github-releases depName=impeeza/sys-patch
+        github: { repo: impeeza/sys-patch, tag: v1.6.3.0, asset: "sys-patch-*.zip" }
+        sha256: 089ecb8c951fbfdf892123e229dda7a3412633faddcab7a5f67b261bee945b81
+        unpack: /
+        files:
+          # The settings the sys-patch README asks for.
+          /config/sys-patch/config.ini:
+            text: |
+              [options]
+              patch_sysmmc=1   ; 1=(default) patch sysmmc, 0=don't patch sysmmc
+              patch_emummc=1   ; 1=(default) patch emummc, 0=don't patch emummc
+              enable_logging=1 ; 1=(default) output /config/sys-patch/log.ini 0=no log
+              version_skip=1   ; 1=(default) skips out of date patterns, 0=search all patterns
+      dns-tester:
+        # renovate: datasource=github-releases depName=meganukebmp/Switch_90DNS_tester
+        github: { repo: meganukebmp/Switch_90DNS_tester, tag: v1.1.0, asset: Switch_90DNS_tester.nro }
+        sha256: 0ce5c67e93983f14161148b8796726ebf6b4f86ffb77b49b842fe017c7e5fd14
+        to: /switch/Switch_90DNS_tester.nro

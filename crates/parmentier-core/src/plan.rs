@@ -35,6 +35,8 @@ pub struct Plan {
 pub struct FetchJob {
     pub source: FileSource,
     pub at: Location,
+    /// Where the recipe first names the source, counting from 0.
+    pub order: usize,
 }
 
 /// What makes two sources the same fetch.
@@ -82,6 +84,26 @@ pub enum Op {
     Unpack(DirPath),
     Extract(Extract),
     Folder(Folder),
+}
+
+impl std::fmt::Display for Op {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::To(path) => write!(formatter, "to {path}"),
+            Self::Unpack(dir) => write!(formatter, "unpack {}", dir.path()),
+            Self::Extract(extract) => {
+                let pairs: Vec<String> = extract
+                    .describe()
+                    .into_iter()
+                    .map(|(glob, folder)| format!("{glob} → {folder}"))
+                    .collect();
+                write!(formatter, "extract {}", pairs.join(", "))
+            }
+            Self::Folder(folder) => {
+                write!(formatter, "folder {} → {}", folder.from.as_str(), folder.to.path())
+            }
+        }
+    }
 }
 
 impl Op {
@@ -270,9 +292,11 @@ impl Planner<'_> {
                 )
             }
         };
+        let order = self.jobs.len();
         self.jobs.entry(key.clone()).or_insert_with(|| FetchJob {
             source,
             at: at.clone(),
+            order,
         });
         Ok(key)
     }
