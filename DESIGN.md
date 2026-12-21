@@ -451,12 +451,20 @@ Every rule a type can carry lives in a type, so the rest of the code never
 checks it again. Checked values keep their type all the way through: fetch
 jobs are keyed by them, and the HTTPS client takes an `HttpsUrl`, not a string.
 
-A newtype over a string or a URL is an [nnn](https://crates.io/crates/nnn)
-newtype: its rules are validators with their messages, and nnn writes the
-constructor, `Deserialize` and the error type. A type that parses into
-something else, such as `Sha256` into bytes, is `#[serde(try_from = "String")]`
-with a derived schema. No type has a hand-written `Deserialize` or schema,
-except `Entries`, the ordered map with key positions, and the three helpers of
+Every checked value is an [nnn](https://crates.io/crates/nnn) newtype: its
+rules are validators with their messages, and nnn writes the constructor,
+`Deserialize`, the schema's type and the error type. A type that parses its
+text into something else, such as a path into a `TreePath` or a commit into
+bytes, names its parsing function: `TryFrom<String = TreePath::parse_file>`
+with `Deserialize<String>`. The function reads the syntax, such as a trailing
+`/`, and the validators check the value, such as "not the root".
+
+`Sha256` is the one exception: it is also made by hashing, and nnn only makes
+a value through a check that may fail, or through `unsafe`, which parmentier
+forbids. It stays a plain type with `#[serde(try_from = "String")]`.
+
+No type has a hand-written `Deserialize` or schema, except `Entries`, the
+ordered map with key positions, and the three helpers of
 [3.2](#32-from-yaml-to-types).
 
 | Type           | Rule                                                                                              | Origin                        |
@@ -1101,14 +1109,15 @@ Added, and why:
 | `tempfile`            | The staging folder and the cache used for a single build, removed even on error.                                            |
 | `erased-serde`        | Lets a Generator's settings be read in the middle of the recipe, with their line numbers.                                   |
 | `unicode-normalization` | NFC comparison of paths on `fat32` and `exfat`.                                                                            |
+| `nnn`                 | Checked newtypes: the validators, their messages, the conversions and the derives in one place (see [3.1](#31-exact-types)). |
+| `derive_more`         | `Display` for newtypes, so none is written by hand.                                                                          |
 | `semver`              | M3 only: tag ranges in the lockfile. wiiform uses it.                                                                        |
 
 For tests only: `jsonschema` (the agreement test), `rcgen` and `rustls` (the
 local HTTPS server and its certificate), `zip` with writing and `rars` with
 `write` (fixture archives built in code), `tempfile`.
 
-wiiform also uses `libc` for `O_NONBLOCK`. rustix replaces it. `derive_more` is
-left out: the newtypes are few enough to write by hand.
+wiiform also uses `libc` for `O_NONBLOCK`. rustix replaces it.
 
 ## 16. Licenses of dependencies
 
@@ -1298,6 +1307,7 @@ Answers so far. Any of them can be reopened.
 | M1  | Inline sources                    | `inline` is text, `inline_b64` and `inline_xz` are bytes. None takes `sha256`: the recipe holds the bytes.                                                                  |
 | M1  | `sha256` per source               | Required on `url`, optional on `path`, `github` and `github_file`, refused on inline sources.                                                                                 |
 | M1  | Versioning                        | Stays 1. serde-versioning deferred (see [18.4](#184-format-versions)).                                                                                                      |
+| M1  | Parsed newtypes                   | Paths, `Commit`, `Base64` and `ByteSize` are nnn newtypes with a parsing function (nnn 1.4). `Sha256` stays plain: it is made by hashing too, and `unsafe` is forbidden. |
 
 The brief asked for hooks declared with the full source model, `with`
 parameters, and `require` of declared modules. N4 drops modules and

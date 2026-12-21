@@ -107,7 +107,7 @@ impl std::fmt::Display for Op {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::To(path) => write!(formatter, "to {path}"),
-            Self::Unpack(dir) => write!(formatter, "unpack {}", dir.path()),
+            Self::Unpack(dir) => write!(formatter, "unpack {}", dir),
             Self::Extract(extract) => {
                 let pairs: Vec<String> = extract
                     .describe()
@@ -117,7 +117,7 @@ impl std::fmt::Display for Op {
                 write!(formatter, "extract {}", pairs.join(", "))
             }
             Self::Folder(folder) => {
-                write!(formatter, "folder {} → {}", folder.from, folder.to.path())
+                write!(formatter, "folder {} → {}", folder.from, folder.to)
             }
         }
     }
@@ -127,11 +127,11 @@ impl Op {
     /// A canonical form, for the build identity.
     pub(crate) fn describe(&self) -> serde_json::Value {
         match self {
-            Self::To(path) => serde_json::json!({"to": path.path().to_string()}),
-            Self::Unpack(path) => serde_json::json!({"unpack": path.path().to_string()}),
+            Self::To(path) => serde_json::json!({"to": path.to_string()}),
+            Self::Unpack(path) => serde_json::json!({"unpack": path.to_string()}),
             Self::Extract(extract) => serde_json::json!({"extract": extract.describe()}),
             Self::Folder(folder) => serde_json::json!({
-                "folder": {"from": folder.from.as_str(), "to": folder.to.path().to_string()}
+                "folder": {"from": folder.from.as_str(), "to": folder.to.to_string()}
             }),
         }
     }
@@ -268,12 +268,12 @@ impl Planner<'_> {
                 inline_b64,
                 placement,
                 ..
-            } => (JobKey::Bytes(inline_b64.0.clone()), placement),
+            } => (JobKey::Bytes(inline_b64.to_vec()), placement),
             Main::InlineXz {
                 inline_xz,
                 placement,
                 ..
-            } => (JobKey::Xz(inline_xz.0.clone()), placement),
+            } => (JobKey::Xz(inline_xz.to_vec()), placement),
             Main::Github {
                 github,
                 sha256,
@@ -321,10 +321,10 @@ impl Planner<'_> {
             } => (JobKey::Bytes(newline.apply(inline)), &None),
             Source::InlineB64 {
                 inline_b64, member, ..
-            } => (JobKey::Bytes(inline_b64.0.clone()), member),
+            } => (JobKey::Bytes(inline_b64.to_vec()), member),
             Source::InlineXz {
                 inline_xz, member, ..
-            } => (JobKey::Xz(inline_xz.0.clone()), member),
+            } => (JobKey::Xz(inline_xz.to_vec()), member),
             Source::Github {
                 github,
                 sha256,
@@ -367,10 +367,10 @@ impl Planner<'_> {
 /// Checks the paths a placement names against the profile.
 fn check_paths(op: &Op, profile: Profile) -> Result<(), String> {
     let paths: Vec<&TreePath> = match op {
-        Op::To(path) => vec![path.path()],
-        Op::Unpack(dir) => vec![dir.path()],
-        Op::Extract(extract) => extract.folders().map(DirPath::path).collect(),
-        Op::Folder(folder) => vec![folder.to.path()],
+        Op::To(path) => vec![&**path],
+        Op::Unpack(dir) => vec![&**dir],
+        Op::Extract(extract) => extract.folders().map(|dir| &**dir).collect(),
+        Op::Folder(folder) => vec![&*folder.to],
     };
     paths.into_iter().try_for_each(|path| profile.check(path))
 }

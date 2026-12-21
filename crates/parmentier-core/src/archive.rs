@@ -50,7 +50,7 @@ impl Listing {
     pub fn member(&self, name: &ArchivePath) -> Result<&Member, Failure> {
         self.files
             .iter()
-            .find(|member| member.path == *name.path())
+            .find(|member| member.path == **name)
             .ok_or_else(|| {
                 format!("the archive holds no file {name}: give its path as the archive lists it")
             })
@@ -153,14 +153,14 @@ impl Names {
         }
         if !folder {
             self.files += 1;
-            let limit = self.limits.archive_member.0;
+            let limit = *self.limits.archive_member;
             if size > limit {
                 return Err(format!(
                     "{path} unpacks to {size} bytes, more than limits.archive_member ({limit})"
                 ));
             }
             self.total = self.total.saturating_add(size);
-            let total = self.limits.archive_total.0;
+            let total = *self.limits.archive_total;
             if self.total > total {
                 return Err(format!(
                     "the archive unpacks to more than limits.archive_total ({total} bytes)"
@@ -426,13 +426,13 @@ impl Write for Limited {
         let size = buffer.len() as u64;
         self.written += size;
         self.total.set(self.total.get() + size);
-        if self.written > self.limits.archive_member.0 {
+        if self.written > *self.limits.archive_member {
             return Err(io::Error::other(format!(
                 "{} unpacks to more than limits.archive_member",
                 self.path
             )));
         }
-        if self.total.get() > self.limits.archive_total.0 {
+        if self.total.get() > *self.limits.archive_total {
             return Err(io::Error::other(
                 "the archive unpacks to more than limits.archive_total",
             ));

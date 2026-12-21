@@ -162,9 +162,9 @@ fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
     let canonical = json!({
         "parmentier": 1,
         "limits": {
-            "archive_member": limits.archive_member.0,
-            "archive_total": limits.archive_total.0,
-            "hook_memory": limits.hook_memory.0,
+            "archive_member": *limits.archive_member,
+            "archive_total": *limits.archive_total,
+            "hook_memory": *limits.hook_memory,
             "hook_ticks": limits.hook_ticks,
         },
         "targets": targets,

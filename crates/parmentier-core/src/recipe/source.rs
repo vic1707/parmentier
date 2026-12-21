@@ -11,23 +11,21 @@ use url::Url;
 
 use super::path::TreePath;
 
-/// Bytes written in the recipe as base64. Whitespace is ignored.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(try_from = "String")]
-#[schemars(with = "String", extend("contentEncoding" = "base64"))]
-pub struct Base64(pub Vec<u8>);
-
-impl TryFrom<String> for Base64 {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        let compact: String = text.split_ascii_whitespace().collect();
-        STANDARD
-            .decode(compact)
-            .map(Self)
-            .map_err(|error| format!("invalid base64: {error}"))
-    }
+/// Base64 text as its bytes. Whitespace is ignored.
+fn decode_base64(text: String) -> Result<Vec<u8>, String> {
+    let compact: String = text.split_ascii_whitespace().collect();
+    STANDARD
+        .decode(compact)
+        .map_err(|error| format!("invalid base64: {error}"))
 }
+
+/// Bytes written in the recipe as base64. Whitespace is ignored.
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, Deserialize<String>, JsonSchema),
+    nnn_derive(TryFrom<String = decode_base64>, Deref),
+    attrs(schemars(extend("contentEncoding" = "base64"))),
+)]
+pub struct Base64(Vec<u8>);
 
 /// How an `inline` file's lines end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -197,67 +195,43 @@ pub struct LocalPath(PathBuf);
 /// A file's path inside the archive, as the archive lists it, such as
 /// uneoboot.dol or apps/x/boot.dol. It is read as a tree path, so it can
 /// never leave the tree.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
-#[serde(try_from = "String")]
-#[schemars(with = "String", extend(
-    "pattern" = "^[^/\\\\]+(/[^/\\\\]+)*$",
-    "not" = {"pattern": "(^|/)\\.{1,2}(/|$)|^[A-Za-z]:"}
-))]
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize<String>, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom<String = TreePath::parse_member_file>, Deref),
+    validators(
+        predicate(with = |path: &TreePath| !path.is_root(), error_name = Root)
+            => "`member` names one file, not the archive's root",
+    ),
+    attrs(
+        // As the archive lists it: without a tree path's leading `/`.
+        display("{}", _0.names().join("/")),
+        schemars(extend(
+            "pattern" = "^[^/\\\\]+(/[^/\\\\]+)*$",
+            "not" = {"pattern": "(^|/)\\.{1,2}(/|$)|^[A-Za-z]:"}
+        )),
+    ),
+)]
 pub struct ArchivePath(TreePath);
 
-impl ArchivePath {
-    pub fn path(&self) -> &TreePath {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for ArchivePath {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        if text.contains('\\') {
-            return Err(format!("{text:?} holds a \\: separate folders with /"));
-        }
-        let path = TreePath::parse_member(&text)?;
-        if path.is_root() || text.ends_with('/') {
-            return Err(format!("{text:?} is a folder: `member` names one file"));
-        }
-        Ok(Self(path))
-    }
-}
-
-/// As the archive lists it: without the leading `/` of a tree path.
-impl fmt::Display for ArchivePath {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0.names().join("/"))
-    }
+/// A commit's full hash as its bytes.
+fn full_commit_hash(text: String) -> Result<[u8; 20], String> {
+    let mut hash = [0; 20];
+    hex::decode_to_slice(&text, &mut hash).map_err(|_| {
+        format!("a commit is its full 40-digit hash, not {text:?}: a branch, tag or short hash could move")
+    })?;
+    Ok(hash)
 }
 
 /// The commit's full 40-digit hash: a branch, tag or short hash could move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
-#[serde(try_from = "String")]
-#[schemars(with = "String", extend("pattern" = "^[0-9a-fA-F]{40}$"))]
-pub struct Commit(pub [u8; 20]);
-
-impl TryFrom<String> for Commit {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        let mut hash = [0; 20];
-        hex::decode_to_slice(&text, &mut hash).map_err(|_| {
-            format!(
-                "a commit is its full 40-digit hash, not {text:?}: a branch, tag or short hash could move"
-            )
-        })?;
-        Ok(Self(hash))
-    }
-}
-
-impl fmt::Display for Commit {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&hex::encode(self.0))
-    }
-}
+#[nnn(
+    derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize<String>, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom<String = full_commit_hash>),
+    attrs(
+        display("{}", hex::encode(_0)),
+        schemars(extend("pattern" = "^[0-9a-fA-F]{40}$")),
+    ),
+)]
+pub struct Commit([u8; 20]);
 
 fn is_plain_https(url: &Url) -> bool {
     url.scheme() == "https"

@@ -166,10 +166,17 @@ pub enum Collisions {
 }
 
 /// A size in bytes, or with a unit, such as 8 GiB.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
-#[serde(try_from = "SizeText")]
-#[schemars(with = "SizeText")]
-pub struct ByteSize(pub u64);
+#[nnn(
+    derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize<SizeText>, JsonSchema),
+    nnn_derive(TryFrom<SizeText = size_in_bytes>, Deref),
+    validators(min = 0 => "a limit of 0 would refuse everything"),
+    consts(
+        pub(super) DEFAULT_ARCHIVE_MEMBER = 8 << 30,
+        pub(super) DEFAULT_ARCHIVE_TOTAL = 32 << 30,
+        pub(super) DEFAULT_HOOK_MEMORY = 256 << 20,
+    ),
+)]
+pub struct ByteSize(u64);
 
 /// A size as written: a number of bytes, or a number and a unit.
 #[derive(Deserialize, JsonSchema)]
@@ -181,46 +188,38 @@ enum SizeText {
     Text(String),
 }
 
-impl TryFrom<SizeText> for ByteSize {
-    type Error = String;
-
-    fn try_from(size: SizeText) -> Result<Self, String> {
-        let text = match size {
-            SizeText::Bytes(0) => return Err("a limit of 0 would refuse everything".to_owned()),
-            SizeText::Bytes(bytes) => return Ok(Self(bytes)),
-            SizeText::Text(text) => text,
-        };
-        let (number, unit) = text
-            .split_once(' ')
-            .unwrap_or((text.trim_end_matches(char::is_alphabetic), ""));
-        let unit = if unit.is_empty() {
-            &text[number.len()..]
-        } else {
-            unit
-        };
-        let shift = match unit {
-            "" | "B" => 0,
-            "KiB" => 10,
-            "MiB" => 20,
-            "GiB" => 30,
-            "TiB" => 40,
-            _ => {
-                return Err(format!(
-                    "{text:?} is not a size: use B, KiB, MiB, GiB or TiB"
-                ));
-            }
-        };
-        let number: u64 = number
-            .parse()
-            .map_err(|_| format!("{text:?} is not a size, such as 8 GiB"))?;
-        if number == 0 {
-            return Err("a limit of 0 would refuse everything".to_owned());
+/// A size as written, in bytes.
+fn size_in_bytes(size: SizeText) -> Result<u64, String> {
+    let text = match size {
+        SizeText::Bytes(bytes) => return Ok(bytes),
+        SizeText::Text(text) => text,
+    };
+    let (number, unit) = text
+        .split_once(' ')
+        .unwrap_or((text.trim_end_matches(char::is_alphabetic), ""));
+    let unit = if unit.is_empty() {
+        &text[number.len()..]
+    } else {
+        unit
+    };
+    let shift = match unit {
+        "" | "B" => 0,
+        "KiB" => 10,
+        "MiB" => 20,
+        "GiB" => 30,
+        "TiB" => 40,
+        _ => {
+            return Err(format!(
+                "{text:?} is not a size: use B, KiB, MiB, GiB or TiB"
+            ));
         }
-        number
-            .checked_mul(1 << shift)
-            .map(Self)
-            .ok_or_else(|| format!("{text:?} is too large"))
-    }
+    };
+    let number: u64 = number
+        .parse()
+        .map_err(|_| format!("{text:?} is not a size, such as 8 GiB"))?;
+    number
+        .checked_mul(1 << shift)
+        .ok_or_else(|| format!("{text:?} is too large"))
 }
 
 /// Limits a build keeps to. Each is part of the build's identity.
@@ -240,9 +239,9 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            archive_member: ByteSize(8 << 30),
-            archive_total: ByteSize(32 << 30),
-            hook_memory: ByteSize(256 << 20),
+            archive_member: ByteSize::DEFAULT_ARCHIVE_MEMBER,
+            archive_total: ByteSize::DEFAULT_ARCHIVE_TOTAL,
+            hook_memory: ByteSize::DEFAULT_HOOK_MEMORY,
             hook_ticks: 100_000_000,
         }
     }

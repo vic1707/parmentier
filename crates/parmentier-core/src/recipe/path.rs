@@ -2,6 +2,7 @@
 //! Paths in the tree being built.
 use std::{fmt, path::PathBuf};
 
+use nnn::nnn;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -14,7 +15,8 @@ pub struct TreePath(Vec<String>);
 impl TreePath {
     /// Reads a path a recipe gives. A leading `/` means the root, and a
     /// trailing `/` is accepted.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: impl AsRef<str>) -> Result<Self, String> {
+        let text = text.as_ref();
         let trimmed = text.strip_prefix('/').unwrap_or(text);
         Self::parse_relative(trimmed).map_err(|reason| format!("{text:?} {reason}"))
     }
@@ -31,6 +33,27 @@ impl TreePath {
             return Err(format!("{name:?} starts with a drive letter"));
         }
         Self::parse_relative(&name).map_err(|reason| format!("{name:?} {reason}"))
+    }
+
+    /// Reads a file's path a recipe gives, as `parse` does. A trailing `/`
+    /// would make it a folder, so it is refused.
+    pub fn parse_file(text: String) -> Result<Self, String> {
+        if text.ends_with('/') {
+            return Err(format!("{text:?} is a folder: give a file's path"));
+        }
+        Self::parse(text)
+    }
+
+    /// Reads a file's path inside an archive, as a recipe gives it: as the
+    /// archive lists it, so with no `\` and no trailing `/`.
+    pub fn parse_member_file(text: String) -> Result<Self, String> {
+        if text.contains('\\') {
+            return Err(format!("{text:?} holds a \\: separate folders with /"));
+        }
+        if text.ends_with('/') {
+            return Err(format!("{text:?} is a folder: `member` names one file"));
+        }
+        Self::parse_member(&text)
     }
 
     fn parse_relative(text: &str) -> Result<Self, String> {
@@ -123,67 +146,31 @@ impl fmt::Display for TreePath {
 
 /// A file's path in the tree, such as /bootloader/hekate_ipl.ini. A leading /
 /// means the root. Names are never empty, . or ..
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
-#[serde(try_from = "String")]
-#[schemars(with = "String", extend(
-    "pattern" = "^/?[^/\\\\]+(/[^/\\\\]+)*$",
-    "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}
-))]
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize<String>, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom<String = TreePath::parse_file>, Deref),
+    validators(
+        predicate(with = |path: &TreePath| !path.is_root(), error_name = Root)
+            => "the root is a folder: give a file's path",
+    ),
+    attrs(schemars(extend(
+        "pattern" = "^/?[^/\\\\]+(/[^/\\\\]+)*$",
+        "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}
+    ))),
+)]
 pub struct FilePath(TreePath);
-
-impl FilePath {
-    pub fn path(&self) -> &TreePath {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for FilePath {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        let path = TreePath::parse(&text)?;
-        if path.is_root() || text.ends_with('/') {
-            return Err(format!("{text:?} is a folder: give the file's path"));
-        }
-        Ok(Self(path))
-    }
-}
-
-impl fmt::Display for FilePath {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
 
 /// A folder in the tree, such as /switch/ or / for the root. Names are never
 /// empty, . or ..
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
-#[serde(try_from = "String")]
-#[schemars(with = "String", extend(
-    "pattern" = "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$",
-    "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}
-))]
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize<String>, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom<String = TreePath::parse>, Deref),
+    attrs(schemars(extend(
+        "pattern" = "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$",
+        "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}
+    ))),
+)]
 pub struct DirPath(TreePath);
-
-impl DirPath {
-    pub fn path(&self) -> &TreePath {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for DirPath {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        TreePath::parse(&text).map(Self)
-    }
-}
-
-impl fmt::Display for DirPath {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
 
 #[cfg(test)]
 mod tests {

@@ -223,8 +223,8 @@ fn limits_read_units() {
         "limits: {archive_member: 1 GiB, archive_total: 2048}\ntargets:",
     ))
     .unwrap();
-    assert_eq!(recipe.limits.archive_member, ByteSize(1 << 30));
-    assert_eq!(recipe.limits.archive_total, ByteSize(2048));
+    assert_eq!(*recipe.limits.archive_member, 1 << 30);
+    assert_eq!(*recipe.limits.archive_total, 2048);
     assert_eq!(recipe.limits.hook_memory, Limits::default().hook_memory);
 }
 

@@ -114,18 +114,18 @@ impl Placer<'_> {
                     (found.blob.clone(), found.mode)
                 }
             };
-            return self.file(path.path().clone(), blob, mode);
+            return self.file(TreePath::clone(path), blob, mode);
         }
         let listing = archives.listing(&placement.job)?.clone();
         match &placement.op {
             Op::To(_) => Ok(()),
             Op::Unpack(dir) => {
-                self.folder(dir.path())?;
+                self.folder(dir)?;
                 for folder in &listing.folders {
-                    self.folder(&dir.path().join(folder))?;
+                    self.folder(&dir.join(folder))?;
                 }
                 for member in listing.files {
-                    self.file(dir.path().join(&member.path), member.blob, member.mode)?;
+                    self.file(dir.join(&member.path), member.blob, member.mode)?;
                 }
                 Ok(())
             }
@@ -178,15 +178,15 @@ impl Placer<'_> {
                         .into());
                     }
                 };
-                self.folder(folder.to.path())?;
+                self.folder(&folder.to)?;
                 for inner in &listing.folders {
                     if let Some(rest) = inner.strip(&from).filter(|rest| !rest.is_root()) {
-                        self.folder(&folder.to.path().join(&rest))?;
+                        self.folder(&folder.to.join(&rest))?;
                     }
                 }
                 for member in listing.files {
                     if let Some(rest) = member.path.strip(&from) {
-                        self.file(folder.to.path().join(&rest), member.blob, member.mode)?;
+                        self.file(folder.to.join(&rest), member.blob, member.mode)?;
                     }
                 }
                 Ok(())

@@ -145,7 +145,7 @@ impl Fetcher<'_> {
                 let mut pending = self.cache.pending()?;
                 let mut reader = XzReader::new(&compressed[..], true);
                 pending
-                    .fill(&mut reader, self.limits.archive_member.0)
+                    .fill(&mut reader, *self.limits.archive_member)
                     .map_err(|error| {
                         crate::error::recipe(format!(
                             "cannot decompress the inline_xz file: {error}"

@@ -95,7 +95,7 @@ impl Extract {
         let pair = &self.0[index];
         Ok(Extracted::Placed {
             index,
-            path: pair.folder.path().join(&name.skip(pair.strip)),
+            path: pair.folder.join(&name.skip(pair.strip)),
         })
     }
 
@@ -116,7 +116,7 @@ impl Extract {
     pub fn describe(&self) -> Vec<(String, String)> {
         self.0
             .iter()
-            .map(|pair| (pair.glob.clone(), pair.folder.path().to_string()))
+            .map(|pair| (pair.glob.clone(), pair.folder.to_string()))
             .collect()
     }
 

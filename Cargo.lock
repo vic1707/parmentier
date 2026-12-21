@@ -1280,18 +1280,18 @@ dependencies = [
 
 [[package]]
 name = "nnn"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1676a5b51b50974c72cf163678d979e99849e0f4e8396d70f3a77c215ee6cfc7"
+checksum = "4ede60ee2e6c5ae013c2029b6ef62d77be98bc102bf49f781c30bdaff92afc65"
 dependencies = [
  "nnn-macros",
 ]
 
 [[package]]
 name = "nnn-macros"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be599977531f834628bc149f88ad57e6ef2cfcff84e567b721935d7e0f6b2f7f"
+checksum = "db015851055d2715823082f13eb0b9e4c787cf1b4ed2f4c5cbda33020df472de"
 dependencies = [
  "proc-macro2",
  "quote",
