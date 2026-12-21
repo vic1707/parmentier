@@ -1,0 +1,24 @@
+[package]
+name = "parmentier"
+description = "Builds directory trees, such as SD cards, from declarative, hash-pinned recipes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "parm"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+parmentier-core.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

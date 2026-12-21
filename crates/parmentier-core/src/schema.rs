@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: 0BSD
+//! The JSON Schema of a recipe, for editors.
+use schemars::generate::SchemaSettings;
+
+use crate::recipe::RawRecipe;
+
+/// The recipe's JSON Schema, pretty-printed, ending with a newline.
+///
+/// The schema states every rule it can. Two need the network and are checked
+/// when building: whether a `github` asset needs `sha256`, and whether an
+/// asset glob matches exactly one asset.
+pub fn json_schema() -> String {
+    let generator = SchemaSettings::draft2020_12().into_generator();
+    let schema = generator.into_root_schema_for::<RawRecipe>();
+    let mut text = serde_json::to_string_pretty(&schema).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::json_schema;
+    use crate::Recipe;
+
+    const SHA: &str = "08f1a17a588caabd06cddb7d6342284589ddba253e23745ab03a27c3e2ec4685";
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn the_committed_schema_is_current() {
+        let committed = include_str!("../../../schema/parmentier.schema.json");
+        assert!(
+            committed == json_schema(),
+            "schema/parmentier.schema.json is stale: run `mise run schema`"
+        );
+    }
+
+    fn recipe(packages: &str) -> String {
+        format!(
+            "parmentier: 1\ntargets:\n  sd:\n    profile: fat32\n    packages:\n      {}\n",
+            packages.replace('\n', "\n      ")
+        )
+    }
+
+    /// Recipes the parser and the schema must both accept.
+    fn accepted() -> Vec<String> {
+        [
+            format!("a: {{url: 'https://example.org/a.zip', sha256: {SHA}, unpack: /}}"),
+            "a: {path: a.zip, extract: {'*/x/**': /x/, '*.bin': /p/}}".to_owned(),
+            "a: {path: a.zip, folder: {from: '*/apps/x', to: /apps/x/}}".to_owned(),
+            "a: {inline: aGk=, to: /a.txt}".to_owned(),
+            "a: {inline_xz: aGk=, member: inner/a.bin, to: /a.bin}".to_owned(),
+            "a: {text: 'x', newline: crlf, to: /a.ini}".to_owned(),
+            "a: {github: {repo: o/r, tag: v1.0, asset: 'r-*.zip'}, unpack: /, collisions: error}"
+                .to_owned(),
+            format!(
+                "a: {{github_file: {{repo: o/r, commit: {COMMIT}, path: a/b.ini, branch: main}}, to: /b.ini}}"
+            ),
+            "a:\n  files:\n    /x.ini: {text: '[a]'}\n    /y.bin: {path: y.zip, member: y.bin}".to_owned(),
+            "a: {post: 'log.info(1)'}".to_owned(),
+            "a: {path: a.zip, unpack: /, transform: {path: t.luau}, check: x}".to_owned(),
+        ]
+        .map(|packages| recipe(&packages))
+        .into_iter()
+        .chain([format!(
+            "parmentier: 1\nlimits: {{archive_member: 1 GiB, hook_ticks: 5}}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {{inline: aGk=, to: /a}}\n"
+        )])
+        .collect()
+    }
+
+    /// Recipes the parser and the schema must both refuse, with the rule each breaks.
+    fn refused() -> Vec<(&'static str, String)> {
+        let packages = [
+            ("url without sha256", "a: {url: 'https://example.org/a', to: /a}".to_owned()),
+            ("http url", format!("a: {{url: 'http://example.org/a', sha256: {SHA}, to: /a}}")),
+            ("two sources", "a: {path: a, inline: aGk=, to: /a}".to_owned()),
+            ("no placement", "a: {path: a.zip}".to_owned()),
+            ("two placements", "a: {path: a.zip, to: /a, unpack: /}".to_owned()),
+            ("placement without source", "a: {to: /a, post: x}".to_owned()),
+            ("text with member", "a: {text: x, member: y, to: /a}".to_owned()),
+            ("text unpacked", "a: {text: x, unpack: /}".to_owned()),
+            ("member unpacked", "a: {path: a.zip, member: x, unpack: /}".to_owned()),
+            ("newline without text", "a: {path: a, newline: crlf, to: /a}".to_owned()),
+            ("root as a file", "a: {path: a, to: /}".to_owned()),
+            ("folder as a file", "a: {path: a, to: /a/}".to_owned()),
+            ("dot-dot path", "a: {path: a, to: /a/../b}".to_owned()),
+            ("unknown key", "a: {path: a, to: /a, unpakc: /}".to_owned()),
+            ("sha256 without source", format!("a: {{sha256: {SHA}, post: x}}")),
+            ("empty package", "a: {collisions: error}".to_owned()),
+            ("latest tag", "a: {github: {repo: o/r, tag: latest, asset: a.zip}, unpack: /}".to_owned()),
+            ("bad repo", "a: {github: {repo: o, tag: v1, asset: a.zip}, unpack: /}".to_owned()),
+            ("short commit", "a: {github_file: {repo: o/r, commit: abc123, path: a}, to: /a}".to_owned()),
+            ("bad sha256", "a: {path: a, sha256: abc, to: /a}".to_owned()),
+            ("extract from /", "a: {path: a.zip, extract: {'/x/**': /x/}}".to_owned()),
+            ("empty extract", "a: {path: a.zip, extract: {}}".to_owned()),
+            ("empty files", "a: {files: {}}".to_owned()),
+            ("file without source", "a: {files: {/a: {sha256: x}}}".to_owned()),
+            ("bad name", "A: {path: a, to: /a}".to_owned()),
+            ("hook with url", "a: {post: {url: x}}".to_owned()),
+            ("bad collisions", "a: {path: a, to: /a, collisions: maybe}".to_owned()),
+        ];
+        let mut refused: Vec<(&'static str, String)> = packages
+            .into_iter()
+            .map(|(rule, packages)| (rule, recipe(&packages)))
+            .collect();
+        refused.extend([
+            ("format 2", "parmentier: 2\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+            ("no profile", "parmentier: 1\ntargets: {sd: {packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+            ("no targets", "parmentier: 1\ntargets: {}".to_owned()),
+            ("no packages", "parmentier: 1\ntargets: {sd: {profile: posix, packages: {}}}".to_owned()),
+            ("unknown profile", "parmentier: 1\ntargets: {sd: {profile: ntfs, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+            ("bad limit", "parmentier: 1\nlimits: {archive_member: 8 GB}\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+        ]);
+        refused
+    }
+
+    fn validator() -> jsonschema::Validator {
+        let schema: Value = serde_json::from_str(&json_schema()).unwrap();
+        jsonschema::validator_for(&schema).unwrap()
+    }
+
+    fn as_json(yaml: &str) -> Value {
+        serde_saphyr::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn the_schema_and_the_parser_agree() {
+        let validator = validator();
+        for yaml in accepted() {
+            if let Err(error) = Recipe::parse(&yaml) {
+                panic!("the parser refuses\n{yaml}\n{error}");
+            }
+            let errors: Vec<String> = validator
+                .iter_errors(&as_json(&yaml))
+                .map(|error| format!("{} at {}", error, error.instance_path()))
+                .collect();
+            assert!(errors.is_empty(), "the schema refuses\n{yaml}\n{errors:#?}");
+        }
+        for (rule, yaml) in refused() {
+            assert!(Recipe::parse(&yaml).is_err(), "the parser accepts {rule}:\n{yaml}");
+            assert!(
+                !validator.is_valid(&as_json(&yaml)),
+                "the schema accepts {rule}:\n{yaml}"
+            );
+        }
+    }
+}

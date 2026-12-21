@@ -1,0 +1,1350 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Recipe",
+  "description": "A recipe as written.",
+  "type": "object",
+  "properties": {
+    "limits": {
+      "description": "Limits the build keeps to.",
+      "$ref": "#/$defs/Limits"
+    },
+    "parmentier": {
+      "description": "The recipe format's version: 1.",
+      "$ref": "#/$defs/Version"
+    },
+    "targets": {
+      "description": "The trees to build, by name. `parm build` builds them all, or one with --target.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Target"
+      },
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/Name"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "parmentier",
+    "targets"
+  ],
+  "$defs": {
+    "AssetPattern": {
+      "description": "The asset's file name, or a glob (*, ?, [...], {a,b}) that must match exactly one asset of the release.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._+*?\\[\\]{},!-]+$"
+    },
+    "Base64": {
+      "type": "string",
+      "contentEncoding": "base64"
+    },
+    "Branch": {
+      "description": "A branch the commit must be on, such as master.",
+      "type": "string",
+      "pattern": "^[^/\\s]+(/[^/\\s]+)*$"
+    },
+    "ByteSize": {
+      "description": "A size in bytes, or with a unit, such as 8 GiB.",
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9]+ ?(B|KiB|MiB|GiB|TiB)?$"
+        }
+      ]
+    },
+    "Collisions": {
+      "description": "What happens when two packages place the same path.",
+      "oneOf": [
+        {
+          "description": "The later package's file replaces the earlier one's.",
+          "type": "string",
+          "const": "overwrite"
+        },
+        {
+          "description": "The earlier package's file stays.",
+          "type": "string",
+          "const": "keep_first"
+        },
+        {
+          "description": "Two different files at one path stop the build.",
+          "type": "string",
+          "const": "error"
+        }
+      ]
+    },
+    "Commit": {
+      "description": "The commit's full 40-digit hash: a branch, tag or short hash could move.",
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{40}$"
+    },
+    "DirPath": {
+      "description": "A folder in the tree, such as /switch/ or / for the root. Names are never empty, . or ..",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      },
+      "pattern": "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$"
+    },
+    "Extract": {
+      "description": "Globs over the archive's paths (*, **, ?, [...], {a,b}; * stops at /), each to a folder. A matching file loses the folders its glob names before ** (or all of them without one). Files no glob matches are left out; a glob matching nothing, or a file matching two, is an error.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/DirPath"
+      },
+      "minProperties": 1,
+      "propertyNames": {
+        "not": {
+          "pattern": "^/"
+        }
+      }
+    },
+    "File": {
+      "description": "A file of a package, placed at its key: a source, or one member of an archive source.",
+      "type": "object",
+      "properties": {
+        "github": {
+          "description": "An asset of a tagged GitHub release. sha256 is required when the release publishes no digest.",
+          "$ref": "#/$defs/GithubAsset"
+        },
+        "github_file": {
+          "description": "A file of a GitHub repository at a commit, checked against the commit. sha256 is optional.",
+          "$ref": "#/$defs/GithubFile"
+        },
+        "inline": {
+          "description": "The file itself, base64-encoded. sha256 is optional.",
+          "$ref": "#/$defs/Base64"
+        },
+        "inline_xz": {
+          "description": "The file xz-compressed, then base64-encoded (xz -c FILE | base64). sha256, optional, is the decompressed file's.",
+          "$ref": "#/$defs/Base64"
+        },
+        "member": {
+          "description": "The one file to take from the archive the source names, by its path in the archive. Place it with `to`.",
+          "$ref": "#/$defs/RepoPath"
+        },
+        "newline": {
+          "description": "How a text source's lines end: lf (default) or crlf.",
+          "$ref": "#/$defs/Newline"
+        },
+        "path": {
+          "description": "A local file, relative to the recipe's folder. sha256 is optional.",
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "description": "SHA-256 of the exact file (of the archive, with member), checked when given.",
+          "$ref": "#/$defs/Sha256"
+        },
+        "text": {
+          "description": "UTF-8 text. YAML's |, |- and |+ choose its trailing newlines. sha256, optional, covers the final bytes.",
+          "type": "string"
+        },
+        "transform": {
+          "description": "A Luau hook run on the file once it is fetched and checked.",
+          "$ref": "#/$defs/Hook"
+        },
+        "url": {
+          "description": "An HTTPS download. sha256 is required.",
+          "$ref": "#/$defs/HttpsUrl"
+        }
+      },
+      "additionalProperties": false,
+      "dependentSchemas": {
+        "github": {
+          "properties": {
+            "github_file": false,
+            "inline": false,
+            "inline_xz": false,
+            "path": false,
+            "text": false,
+            "url": false
+          }
+        },
+        "github_file": {
+          "properties": {
+            "github": false,
+            "inline": false,
+            "inline_xz": false,
+            "path": false,
+            "text": false,
+            "url": false
+          }
+        },
+        "inline": {
+          "properties": {
+            "github": false,
+            "github_file": false,
+            "inline_xz": false,
+            "path": false,
+            "text": false,
+            "url": false
+          }
+        },
+        "inline_xz": {
+          "properties": {
+            "github": false,
+            "github_file": false,
+            "inline": false,
+            "path": false,
+            "text": false,
+            "url": false
+          }
+        },
+        "member": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "newline": {
+          "required": [
+            "text"
+          ]
+        },
+        "path": {
+          "properties": {
+            "github": false,
+            "github_file": false,
+            "inline": false,
+            "inline_xz": false,
+            "text": false,
+            "url": false
+          }
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "text": {
+          "properties": {
+            "member": false
+          }
+        },
+        "transform": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "url": {
+          "allOf": [
+            {
+              "properties": {
+                "github": false,
+                "github_file": false,
+                "inline": false,
+                "inline_xz": false,
+                "path": false,
+                "text": false
+              }
+            },
+            {
+              "required": [
+                "sha256"
+              ]
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "required": [
+            "inline"
+          ]
+        },
+        {
+          "required": [
+            "inline_xz"
+          ]
+        },
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "github"
+          ]
+        },
+        {
+          "required": [
+            "github_file"
+          ]
+        }
+      ]
+    },
+    "FilePath": {
+      "description": "A file's path in the tree, such as /bootloader/hekate_ipl.ini. A leading / means the root. Names are never empty, . or ..",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      },
+      "pattern": "^/?[^/\\\\]+(/[^/\\\\]+)*$"
+    },
+    "Folder": {
+      "description": "One folder of an archive, chosen by a glob, whose contents go to `to`.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "A glob over the archive's folders that must match exactly one, such as\n\"*/apps/project+\".",
+          "$ref": "#/$defs/FolderGlob"
+        },
+        "to": {
+          "description": "The folder its contents go to.",
+          "$ref": "#/$defs/DirPath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "FolderGlob": {
+      "description": "A glob over the archive's folders (* stops at /) that must match exactly one.",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "^/"
+      }
+    },
+    "GithubAsset": {
+      "description": "An asset of a tagged GitHub release.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "description": "The asset's name, or a glob matching exactly one asset, such as\n\"atmosphere-*+hbmenu-3.6.1.zip\".",
+          "$ref": "#/$defs/AssetPattern"
+        },
+        "repo": {
+          "description": "Repository as owner/name, such as Atmosphere-NX/Atmosphere.",
+          "$ref": "#/$defs/RepoName"
+        },
+        "tag": {
+          "description": "The release's exact tag, such as 1.12.3.",
+          "$ref": "#/$defs/Tag"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "tag",
+        "asset"
+      ]
+    },
+    "GithubFile": {
+      "description": "A file of a GitHub repository at a commit. The download is checked\nagainst the file the commit records.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "A branch the commit must be on, checked with one more request. The file\nstill comes from the commit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Branch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commit": {
+          "description": "The commit's full 40-digit hash.",
+          "$ref": "#/$defs/Commit"
+        },
+        "path": {
+          "description": "The file's path in the repository, as the repository lists it.",
+          "$ref": "#/$defs/RepoPath"
+        },
+        "repo": {
+          "description": "Repository as owner/name, such as FIX94/Nintendont.",
+          "$ref": "#/$defs/RepoName"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "commit",
+        "path"
+      ]
+    },
+    "Hook": {
+      "description": "A Luau script: its text, or {path: FILE} for a file beside the recipe.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        }
+      ]
+    },
+    "HttpsUrl": {
+      "description": "An HTTPS URL, with no user, password or fragment.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://[^@#/]+(/[^#]*)?$"
+    },
+    "Limits": {
+      "description": "Limits a build keeps to. Each is part of the build's identity.",
+      "type": "object",
+      "properties": {
+        "archive_member": {
+          "description": "The largest file unpacked from an archive.",
+          "$ref": "#/$defs/ByteSize"
+        },
+        "archive_total": {
+          "description": "The most an archive may unpack to, in all.",
+          "$ref": "#/$defs/ByteSize"
+        },
+        "hook_memory": {
+          "description": "The most memory a hook may use.",
+          "$ref": "#/$defs/ByteSize"
+        },
+        "hook_ticks": {
+          "description": "How long a hook may run, in interrupt ticks.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 100000000,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_+-]{0,63}$"
+    },
+    "Newline": {
+      "description": "How a `text` file's lines end.",
+      "oneOf": [
+        {
+          "description": "`\\n`, as YAML reads it.",
+          "type": "string",
+          "const": "lf"
+        },
+        {
+          "description": "`\\r\\n`: every `\\n` becomes `\\r\\n`.",
+          "type": "string",
+          "const": "crlf"
+        }
+      ]
+    },
+    "Package": {
+      "description": "A package: a main source and its placement, extra files, and hooks. Packages are placed in the order written.",
+      "type": "object",
+      "properties": {
+        "check": {
+          "description": "A read-only Luau hook run last; error(msg) stops the build.",
+          "$ref": "#/$defs/Hook"
+        },
+        "collisions": {
+          "description": "The collision policy for this package's files, instead of the target's.",
+          "$ref": "#/$defs/Collisions"
+        },
+        "extract": {
+          "description": "Place the archive's files chosen by globs.",
+          "$ref": "#/$defs/Extract"
+        },
+        "files": {
+          "description": "More files the package owns, by the path each is placed at.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/File"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/FilePath"
+          }
+        },
+        "folder": {
+          "description": "Place one folder of the archive, chosen by a glob.",
+          "$ref": "#/$defs/Folder"
+        },
+        "github": {
+          "description": "An asset of a tagged GitHub release. sha256 is required when the release publishes no digest.",
+          "$ref": "#/$defs/GithubAsset"
+        },
+        "github_file": {
+          "description": "A file of a GitHub repository at a commit, checked against the commit. sha256 is optional.",
+          "$ref": "#/$defs/GithubFile"
+        },
+        "inline": {
+          "description": "The file itself, base64-encoded. sha256 is optional.",
+          "$ref": "#/$defs/Base64"
+        },
+        "inline_xz": {
+          "description": "The file xz-compressed, then base64-encoded (xz -c FILE | base64). sha256, optional, is the decompressed file's.",
+          "$ref": "#/$defs/Base64"
+        },
+        "member": {
+          "description": "The one file to take from the archive the source names, by its path in the archive. Place it with `to`.",
+          "$ref": "#/$defs/RepoPath"
+        },
+        "newline": {
+          "description": "How a text source's lines end: lf (default) or crlf.",
+          "$ref": "#/$defs/Newline"
+        },
+        "path": {
+          "description": "A local file, relative to the recipe's folder. sha256 is optional.",
+          "type": "string",
+          "minLength": 1
+        },
+        "post": {
+          "description": "A Luau hook run once every package is placed.",
+          "$ref": "#/$defs/Hook"
+        },
+        "sha256": {
+          "description": "SHA-256 of the exact file (of the archive, with member), checked when given.",
+          "$ref": "#/$defs/Sha256"
+        },
+        "text": {
+          "description": "UTF-8 text. YAML's |, |- and |+ choose its trailing newlines. sha256, optional, covers the final bytes.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Copy the main source (or its member) to this file.",
+          "$ref": "#/$defs/FilePath"
+        },
+        "transform": {
+          "description": "A Luau hook run on the file once it is fetched and checked.",
+          "$ref": "#/$defs/Hook"
+        },
+        "unpack": {
+          "description": "Unpack the whole archive (zip or RAR) into this folder; / for the root.",
+          "$ref": "#/$defs/DirPath"
+        },
+        "url": {
+          "description": "An HTTPS download. sha256 is required.",
+          "$ref": "#/$defs/HttpsUrl"
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "required": [
+            "inline"
+          ]
+        },
+        {
+          "required": [
+            "inline_xz"
+          ]
+        },
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "github"
+          ]
+        },
+        {
+          "required": [
+            "github_file"
+          ]
+        },
+        {
+          "required": [
+            "files"
+          ]
+        },
+        {
+          "required": [
+            "post"
+          ]
+        },
+        {
+          "required": [
+            "check"
+          ]
+        }
+      ],
+      "dependentSchemas": {
+        "extract": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "folder": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "github": {
+          "allOf": [
+            {
+              "properties": {
+                "github_file": false,
+                "inline": false,
+                "inline_xz": false,
+                "path": false,
+                "text": false,
+                "url": false
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "to"
+                  ]
+                },
+                {
+                  "required": [
+                    "unpack"
+                  ]
+                },
+                {
+                  "required": [
+                    "extract"
+                  ]
+                },
+                {
+                  "required": [
+                    "folder"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "github_file": {
+          "allOf": [
+            {
+              "properties": {
+                "github": false,
+                "inline": false,
+                "inline_xz": false,
+                "path": false,
+                "text": false,
+                "url": false
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "to"
+                  ]
+                },
+                {
+                  "required": [
+                    "unpack"
+                  ]
+                },
+                {
+                  "required": [
+                    "extract"
+                  ]
+                },
+                {
+                  "required": [
+                    "folder"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "inline": {
+          "allOf": [
+            {
+              "properties": {
+                "github": false,
+                "github_file": false,
+                "inline_xz": false,
+                "path": false,
+                "text": false,
+                "url": false
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "to"
+                  ]
+                },
+                {
+                  "required": [
+                    "unpack"
+                  ]
+                },
+                {
+                  "required": [
+                    "extract"
+                  ]
+                },
+                {
+                  "required": [
+                    "folder"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "inline_xz": {
+          "allOf": [
+            {
+              "properties": {
+                "github": false,
+                "github_file": false,
+                "inline": false,
+                "path": false,
+                "text": false,
+                "url": false
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "to"
+                  ]
+                },
+                {
+                  "required": [
+                    "unpack"
+                  ]
+                },
+                {
+                  "required": [
+                    "extract"
+                  ]
+                },
+                {
+                  "required": [
+                    "folder"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "member": {
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "path"
+                  ]
+                },
+                {
+                  "required": [
+                    "url"
+                  ]
+                },
+                {
+                  "required": [
+                    "inline"
+                  ]
+                },
+                {
+                  "required": [
+                    "inline_xz"
+                  ]
+                },
+                {
+                  "required": [
+                    "text"
+                  ]
+                },
+                {
+                  "required": [
+                    "github"
+                  ]
+                },
+                {
+                  "required": [
+                    "github_file"
+                  ]
+                }
+              ]
+            },
+            {
+              "required": [
+                "to"
+              ]
+            }
+          ]
+        },
+        "newline": {
+          "required": [
+            "text"
+          ]
+        },
+        "path": {
+          "allOf": [
+            {
+              "properties": {
+                "github": false,
+                "github_file": false,
+                "inline": false,
+                "inline_xz": false,
+                "text": false,
+                "url": false
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "to"
+                  ]
+                },
+                {
+                  "required": [
+                    "unpack"
+                  ]
+                },
+                {
+                  "required": [
+                    "extract"
+                  ]
+                },
+                {
+                  "required": [
+                    "folder"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "text": {
+          "allOf": [
+            {
+              "properties": {
+                "extract": false,
+                "folder": false,
+                "member": false,
+                "unpack": false
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "to"
+                  ]
+                },
+                {
+                  "required": [
+                    "unpack"
+                  ]
+                },
+                {
+                  "required": [
+                    "extract"
+                  ]
+                },
+                {
+                  "required": [
+                    "folder"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "to": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "transform": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "unpack": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            },
+            {
+              "required": [
+                "inline"
+              ]
+            },
+            {
+              "required": [
+                "inline_xz"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "github"
+              ]
+            },
+            {
+              "required": [
+                "github_file"
+              ]
+            }
+          ]
+        },
+        "url": {
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "properties": {
+                    "github": false,
+                    "github_file": false,
+                    "inline": false,
+                    "inline_xz": false,
+                    "path": false,
+                    "text": false
+                  }
+                },
+                {
+                  "required": [
+                    "sha256"
+                  ]
+                }
+              ]
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "to"
+                  ]
+                },
+                {
+                  "required": [
+                    "unpack"
+                  ]
+                },
+                {
+                  "required": [
+                    "extract"
+                  ]
+                },
+                {
+                  "required": [
+                    "folder"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "Profile": {
+      "description": "The filesystem a tree is for.",
+      "oneOf": [
+        {
+          "description": "FAT32: case ignored, no file of 4 GiB or more, DOS's characters and names refused.",
+          "type": "string",
+          "const": "fat32"
+        },
+        {
+          "description": "exFAT: case ignored, DOS's characters and names refused, no practical size limit.",
+          "type": "string",
+          "const": "exfat"
+        },
+        {
+          "description": "A POSIX filesystem: case kept, any name but `/` and NUL.",
+          "type": "string",
+          "const": "posix"
+        }
+      ]
+    },
+    "RepoName": {
+      "description": "A GitHub repository as owner/name, such as CTCaer/hekate.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._+-]+/[A-Za-z0-9._+-]+$"
+    },
+    "RepoPath": {
+      "description": "A file's path as the repository or archive lists it, such as loader/loader.dol.",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      },
+      "pattern": "^[^/]+(/[^/]+)*$"
+    },
+    "Sha256": {
+      "description": "SHA-256 of the exact file, as 64 hex digits.",
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$"
+    },
+    "Tag": {
+      "description": "The release's exact tag, such as v6.5.6.",
+      "type": "string",
+      "not": {
+        "enum": [
+          ".",
+          "..",
+          "latest"
+        ]
+      },
+      "pattern": "^[A-Za-z0-9._+-]+$"
+    },
+    "Target": {
+      "description": "A target as written.",
+      "type": "object",
+      "properties": {
+        "collisions": {
+          "description": "What happens when two packages place the same path. Default: overwrite.",
+          "$ref": "#/$defs/Collisions"
+        },
+        "packages": {
+          "description": "The packages, by name, placed in the order written.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Package"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          }
+        },
+        "profile": {
+          "description": "The filesystem the tree is for: its path rules and size limits.",
+          "$ref": "#/$defs/Profile"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "packages"
+      ]
+    },
+    "Version": {
+      "description": "The recipe format's version.",
+      "const": 1
+    }
+  }
+}

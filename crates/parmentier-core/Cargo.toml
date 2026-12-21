@@ -1,0 +1,35 @@
+[package]
+name = "parmentier-core"
+description = "Builds directory trees from declarative, hash-pinned recipes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.23"
+globset = { version = "0.4.22", default-features = false }
+hex = "0.4.3"
+lzma-rust2 = { version = "0.26.0", features = ["std"] }
+rars = { version = "0.13.3", default-features = false }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
+rustix = { version = "1.1.6", features = ["fs"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+schemars = "1.2.3"
+serde.workspace = true
+serde-saphyr = "3.0.0"
+serde_json.workspace = true
+sha1 = "0.11"
+sha2.workspace = true
+tempfile.workspace = true
+thiserror = "2.0.21"
+unicode-normalization = "0.1"
+zip.workspace = true
+
+[dev-dependencies]
+jsonschema = { version = "0.65.0", default-features = false }
+rars = { version = "0.13.3", default-features = false, features = ["write", "encryption"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+[tasks.build]
+description = "Build every crate"
+run = "cargo build --workspace"
+
+[tasks.test]
+description = "Run every test"
+run = "cargo test --workspace"
+
+[tasks.lint]
+description = "Run Clippy on every target"
+run = "cargo clippy --workspace --all-targets"
+
+[tasks.schema]
+description = "Regenerate the recipe's JSON Schema"
+run = "cargo run --quiet --bin parm -- schema > schema/parmentier.schema.json"
+
+[tasks.licenses]
+description = "Check the licenses of every dependency"
+run = "cargo deny check licenses"
