@@ -17,7 +17,7 @@ use crate::{
     blob::Blob,
     cache::{Cache, Pending},
     hash::Sha256,
-    recipe::{Limits, path::TreePath},
+    recipe::{Limits, path::TreePath, source::ArchivePath},
 };
 
 /// Why an archive is refused.
@@ -47,15 +47,13 @@ pub struct Member {
 
 impl Listing {
     /// The file the recipe names by its path in the archive.
-    pub fn member(&self, name: &str) -> Result<&Member, Failure> {
-        let missing = || {
-            format!("the archive holds no file {name}: give its path as the archive lists it")
-        };
-        let path = TreePath::parse_member(name).map_err(|_| missing())?;
+    pub fn member(&self, name: &ArchivePath) -> Result<&Member, Failure> {
         self.files
             .iter()
-            .find(|member| member.path == path)
-            .ok_or_else(missing)
+            .find(|member| member.path == *name.path())
+            .ok_or_else(|| {
+                format!("the archive holds no file {name}: give its path as the archive lists it")
+            })
     }
 
     /// Every folder: those listed and those the files imply, sorted.

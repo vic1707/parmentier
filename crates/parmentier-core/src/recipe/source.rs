@@ -2,8 +2,10 @@
 //! Where a file comes from, and the values that name it.
 use std::{borrow::Cow, fmt, path::PathBuf};
 
+use super::path::TreePath;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
-use globset::{GlobBuilder, GlobMatcher};
+use globset::{Glob, GlobBuilder};
 use reqwest::Url;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
@@ -16,7 +18,7 @@ use crate::hash::Sha256;
 pub enum FileSource {
     /// A local file, relative to the recipe.
     Path {
-        path: PathBuf,
+        path: LocalPath,
         sha256: Option<Sha256>,
     },
     /// A download, which nothing but its SHA-256 vouches for.
@@ -61,7 +63,7 @@ impl FileSource {
 impl fmt::Display for FileSource {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Path { path, .. } => write!(formatter, "path {}", path.display()),
+            Self::Path { path, .. } => write!(formatter, "path {}", path.as_path().display()),
             Self::Url { url, .. } => write!(formatter, "url {url}"),
             Self::Inline { bytes, .. } => write!(formatter, "inline {}", Shown(bytes)),
             Self::InlineXz { compressed, .. } => {
@@ -145,26 +147,38 @@ fn plain(text: &str) -> bool {
 /// A GitHub repository, as `owner/name`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
-pub struct RepoName(String);
+pub struct RepoName {
+    owner: String,
+    name: String,
+}
+
+impl RepoName {
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
 
 impl TryFrom<String> for RepoName {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, String> {
-        let valid = text
-            .split_once('/')
-            .is_some_and(|(owner, name)| plain(owner) && plain(name));
-        if valid {
-            Ok(Self(text))
-        } else {
-            Err(format!("a GitHub repository is owner/name, not {text:?}"))
+        match text.split_once('/') {
+            Some((owner, name)) if plain(owner) && plain(name) => Ok(Self {
+                owner: owner.to_owned(),
+                name: name.to_owned(),
+            }),
+            _ => Err(format!("a GitHub repository is owner/name, not {text:?}")),
         }
     }
 }
 
 impl fmt::Display for RepoName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        write!(formatter, "{}/{}", self.owner, self.name)
     }
 }
 
@@ -182,7 +196,8 @@ impl JsonSchema for RepoName {
     }
 }
 
-/// A release tag. Floating tags wait for the lockfile.
+/// A release tag: letters, digits, `.`, `_`, `+` and `-`, so it goes into a
+/// URL as is. Floating tags wait for the lockfile.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Tag(String);
@@ -202,6 +217,12 @@ impl TryFrom<String> for Tag {
             ));
         }
         Ok(Self(text))
+    }
+}
+
+impl Tag {
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -230,7 +251,34 @@ impl JsonSchema for Tag {
 #[derive(Clone, Debug)]
 pub struct AssetPattern {
     text: String,
-    glob: Option<GlobMatcher>,
+    /// Checked when read. Compiling it again to match is cheap and cannot fail.
+    glob: Option<Glob>,
+}
+
+impl PartialEq for AssetPattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for AssetPattern {}
+
+impl PartialOrd for AssetPattern {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AssetPattern {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.text.cmp(&other.text)
+    }
+}
+
+impl std::hash::Hash for AssetPattern {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
 }
 
 impl AssetPattern {
@@ -240,7 +288,7 @@ impl AssetPattern {
 
     pub fn matches(&self, name: &str) -> bool {
         match &self.glob {
-            Some(glob) => glob.is_match(name),
+            Some(glob) => glob.compile_matcher().is_match(name),
             None => self.text == name,
         }
     }
@@ -271,8 +319,7 @@ impl TryFrom<String> for AssetPattern {
         let glob = GlobBuilder::new(&text)
             .literal_separator(true)
             .build()
-            .map_err(|error| format!("invalid asset glob {text:?}: {error}"))?
-            .compile_matcher();
+            .map_err(|error| format!("invalid asset glob {text:?}: {error}"))?;
         Ok(Self {
             text,
             glob: Some(glob),
@@ -343,6 +390,98 @@ impl JsonSchema for RepoPath {
     }
 }
 
+/// A file on the building machine, relative to the recipe's folder.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(try_from = "PathBuf")]
+pub struct LocalPath(PathBuf);
+
+impl LocalPath {
+    pub fn as_path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    /// The path, starting at `base` when it is relative.
+    #[must_use]
+    pub(crate) fn under(&self, base: &std::path::Path) -> Self {
+        Self(base.join(&self.0))
+    }
+}
+
+impl TryFrom<PathBuf> for LocalPath {
+    type Error = String;
+
+    fn try_from(path: PathBuf) -> Result<Self, String> {
+        if path.as_os_str().is_empty() {
+            Err("a path cannot be empty".to_owned())
+        } else {
+            Ok(Self(path))
+        }
+    }
+}
+
+impl JsonSchema for LocalPath {
+    fn schema_name() -> Cow<'static, str> {
+        "LocalPath".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "A file on the building machine, relative to the recipe's folder.",
+            "type": "string",
+            "minLength": 1
+        })
+    }
+}
+
+/// A file inside an archive, as the recipe names it: names joined by `/`,
+/// read as a tree path so it can never leave the tree.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ArchivePath(TreePath);
+
+impl ArchivePath {
+    pub fn path(&self) -> &TreePath {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ArchivePath {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        if text.contains('\\') {
+            return Err(format!("{text:?} holds a \\: separate folders with /"));
+        }
+        let path = TreePath::parse_member(&text)?;
+        if path.is_root() || text.ends_with('/') {
+            return Err(format!("{text:?} is a folder: `member` names one file"));
+        }
+        Ok(Self(path))
+    }
+}
+
+/// As the archive lists it: without the leading `/` of a tree path.
+impl fmt::Display for ArchivePath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0.names().join("/"))
+    }
+}
+
+impl JsonSchema for ArchivePath {
+    fn schema_name() -> Cow<'static, str> {
+        "ArchivePath".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "A file's path inside the archive, as the archive lists it, such as uneoboot.dol or apps/x/boot.dol.",
+            "type": "string",
+            "pattern": "^[^/\\\\]+(/[^/\\\\]+)*$",
+            "not": {"pattern": "(^|/)\\.{1,2}(/|$)|^[A-Za-z]:"}
+        })
+    }
+}
+
 /// A commit's full hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Commit(pub [u8; 20]);
@@ -380,7 +519,8 @@ impl JsonSchema for Commit {
     }
 }
 
-/// An HTTPS URL with a host, and no user, password or fragment.
+/// An HTTPS URL with a host, and no user, password or fragment. The only
+/// way to make one checks it, so code that holds one never checks again.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct HttpsUrl(Url);
@@ -390,13 +530,27 @@ impl HttpsUrl {
         &self.0
     }
 
-    /// Whether a download may go to `url`, first or after a redirect.
-    pub fn allowed(url: &Url) -> bool {
-        url.scheme() == "https"
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl TryFrom<Url> for HttpsUrl {
+    type Error = String;
+
+    fn try_from(url: Url) -> Result<Self, String> {
+        let plain = url.scheme() == "https"
             && url.has_host()
             && url.username().is_empty()
             && url.password().is_none()
-            && url.fragment().is_none()
+            && url.fragment().is_none();
+        if plain {
+            Ok(Self(url))
+        } else {
+            Err(format!(
+                "{url}: a download must use HTTPS, with no user, password or fragment"
+            ))
+        }
     }
 }
 
@@ -405,13 +559,7 @@ impl TryFrom<String> for HttpsUrl {
 
     fn try_from(text: String) -> Result<Self, String> {
         let url = Url::parse(&text).map_err(|error| format!("invalid URL {text:?}: {error}"))?;
-        if Self::allowed(&url) {
-            Ok(Self(url))
-        } else {
-            Err(format!(
-                "{text:?}: a download must use HTTPS, with no user, password or fragment"
-            ))
-        }
+        Self::try_from(url)
     }
 }
 
@@ -437,7 +585,7 @@ impl JsonSchema for HttpsUrl {
 }
 
 /// An asset of a tagged GitHub release.
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GithubAsset {
     /// Repository as owner/name, such as Atmosphere-NX/Atmosphere.
@@ -463,7 +611,7 @@ impl fmt::Display for GithubAsset {
 
 /// A file of a GitHub repository at a commit. The download is checked
 /// against the file the commit records.
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GithubFile {
     /// Repository as owner/name, such as FIX94/Nintendont.
@@ -488,7 +636,7 @@ impl fmt::Display for GithubFile {
 }
 
 /// A branch name.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Branch(String);
 

@@ -431,23 +431,27 @@ Renovate.
 ### 3.1 Exact types
 
 Every rule a type can carry lives in a type, so the rest of the code never
-checks it again:
+checks it again. Checked values keep their type all the way through: fetch
+jobs are keyed by them, and the HTTPS client takes an `HttpsUrl`, not a string:
 
 | Type           | Rule                                                                                              | Origin                        |
 | -------------- | ------------------------------------------------------------------------------------------------- | ----------------------------- |
 | `Sha256`       | 32 bytes, from 64 hex digits                                                                      | wiiform `wad/sha256.rs`       |
 | `Commit`       | 20 bytes, from 40 hex digits; the error explains why branches and short hashes are refused        | wiiform `github.rs`           |
-| `RepoName`     | `owner/name`, each part "plain"                                                                   | wiiform `github.rs` (`plain`) |
-| `Tag`          | A plain name                                                                                      | wiiform `github.rs`           |
+| `RepoName`     | `owner/name`, each part "plain", kept as two parts                                                | wiiform `github.rs` (`plain`) |
+| `Tag`          | A plain name, so it goes into a URL as is                                                         | wiiform `github.rs`           |
 | `AssetPattern` | A plain name or a glob of plain names, compiled when read                                         | New                           |
 | `RepoPath`     | `/`-separated names, each non-empty, not `.` or `..`, with no control characters                   | wiiform `github.rs` (`name_part`) |
-| `HttpsUrl`     | `https`, a host, no user, no password, no fragment                                                | wiiform `wad/https.rs` (`allowed_url`) |
+| `HttpsUrl`     | `https`, a host, no user, no password, no fragment. Downloads take only this type, and a redirect is followed only if its target becomes one | wiiform `wad/https.rs` (`allowed_url`) |
+| `BaseUrl`      | An `HttpsUrl` ending with `/`; joining a path to it stays below it                                | New                           |
+| `LocalPath`    | A non-empty local path, relative to the recipe's folder                                           | New                           |
+| `ArchivePath`  | A file inside an archive (`member`): a `TreePath` that is not the root, with `/` only               | New                           |
 | `TreePath`     | A relative path in the tree (see [8.2](#82-paths))                                                | wiiform `device/card_path.rs` |
 | `FilePath`     | A `TreePath` that is not the root                                                                 | New                           |
 | `DirPath`      | A `TreePath`, root allowed                                                                        | New                           |
 | `GlobPattern`  | A compiled `globset` glob with `literal_separator`                                                | wiiform `device/extract.rs`   |
 | `Name`         | A target, package or module name                                                                  | New                           |
-| `ByteSize`     | `8 GiB`, `256 MiB`, or a plain number of bytes                                                    | New                           |
+| `ByteSize`     | `8 GiB`, `256 MiB`, or a plain number of bytes; never 0                                           | New                           |
 
 Each source is an enum variant holding only its own fields. A `url` variant
 holds a `Sha256`, not an `Option<Sha256>`. A text file holds its newline mode
@@ -466,16 +470,16 @@ pub enum Main {
     File { file: File, to: FilePath },                                                      // `to`, a member, or text
 }
 pub enum File {
-    Source { source: FileSource, member: Option<RepoPath>, transform: Option<Hook> },
+    Source { source: FileSource, member: Option<ArchivePath>, transform: Option<Hook> },
     Text { text: String, newline: Newline, sha256: Option<Sha256>, transform: Option<Hook> },
 }
 pub enum FileSource {
-    Path { path: PathBuf, sha256: Option<Sha256> },
+    Path { path: LocalPath, sha256: Option<Sha256> },
     Url { url: HttpsUrl, sha256: Sha256 },
     Inline { bytes: Vec<u8>, sha256: Option<Sha256> },
     InlineXz { compressed: Vec<u8>, sha256: Option<Sha256> },
     Github { repo: RepoName, tag: Tag, asset: AssetPattern, sha256: Option<Sha256> },
-    GithubFile { repo: RepoName, commit: Commit, path: RepoPath, branch: Option<RepoPath>, sha256: Option<Sha256> },
+    GithubFile { repo: RepoName, commit: Commit, path: RepoPath, branch: Option<Branch>, sha256: Option<Sha256> },
 }
 pub enum ArchiveOp { Unpack(DirPath), Extract(Extract), Folder(Folder), Custom(Arc<dyn Place>) }
 ```

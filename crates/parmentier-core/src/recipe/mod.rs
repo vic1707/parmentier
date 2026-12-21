@@ -13,7 +13,7 @@ use std::{borrow::Cow, collections::BTreeSet, fmt, marker::PhantomData};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{
-    Deserialize, Deserializer,
+    Deserialize, Deserializer, Serialize,
     de::{self, DeserializeOwned, MapAccess, Visitor},
 };
 use serde_saphyr::Spanned;
@@ -171,7 +171,7 @@ impl<K: JsonSchema, V: JsonSchema> JsonSchema for Entries<K, V> {
 }
 
 /// What happens when two packages place the same path.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Collisions {
     /// The later package's file replaces the earlier one's.
@@ -198,6 +198,9 @@ impl<'de> Deserialize<'de> for ByteSize {
             }
 
             fn visit_u64<E: de::Error>(self, bytes: u64) -> Result<ByteSize, E> {
+                if bytes == 0 {
+                    return Err(E::custom("a limit of 0 would refuse everything"));
+                }
                 Ok(ByteSize(bytes))
             }
 
@@ -230,6 +233,9 @@ impl ByteSize {
         let number: u64 = number
             .parse()
             .map_err(|_| format!("{text:?} is not a size, such as 8 GiB"))?;
+        if number == 0 {
+            return Err("a limit of 0 would refuse everything".to_owned());
+        }
         number
             .checked_mul(1 << shift)
             .map(Self)
@@ -247,7 +253,7 @@ impl JsonSchema for ByteSize {
             "description": "A size in bytes, or with a unit, such as 8 GiB.",
             "oneOf": [
                 {"type": "integer", "minimum": 1},
-                {"type": "string", "pattern": "^[0-9]+ ?(B|KiB|MiB|GiB|TiB)?$"}
+                {"type": "string", "pattern": "^0*[1-9][0-9]* ?(B|KiB|MiB|GiB|TiB)?$"}
             ]
         })
     }

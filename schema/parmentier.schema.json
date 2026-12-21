@@ -30,6 +30,14 @@
     "targets"
   ],
   "$defs": {
+    "ArchivePath": {
+      "description": "A file's path inside the archive, as the archive lists it, such as uneoboot.dol or apps/x/boot.dol.",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)|^[A-Za-z]:"
+      },
+      "pattern": "^[^/\\\\]+(/[^/\\\\]+)*$"
+    },
     "AssetPattern": {
       "description": "The asset's file name, or a glob (*, ?, [...], {a,b}) that must match exactly one asset of the release.",
       "type": "string",
@@ -53,7 +61,7 @@
         },
         {
           "type": "string",
-          "pattern": "^[0-9]+ ?(B|KiB|MiB|GiB|TiB)?$"
+          "pattern": "^0*[1-9][0-9]* ?(B|KiB|MiB|GiB|TiB)?$"
         }
       ]
     },
@@ -125,7 +133,7 @@
         },
         "member": {
           "description": "The one file to take from the archive the source names, by its path in the archive. Place it with `to`.",
-          "$ref": "#/$defs/RepoPath"
+          "$ref": "#/$defs/ArchivePath"
         },
         "newline": {
           "description": "How a text source's lines end: lf (default) or crlf.",
@@ -133,8 +141,7 @@
         },
         "path": {
           "description": "A local file, relative to the recipe's folder. sha256 is optional.",
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/LocalPath"
         },
         "sha256": {
           "description": "SHA-256 of the exact file (of the archive, with member), checked when given.",
@@ -538,6 +545,11 @@
       },
       "additionalProperties": false
     },
+    "LocalPath": {
+      "description": "A file on the building machine, relative to the recipe's folder.",
+      "type": "string",
+      "minLength": 1
+    },
     "Name": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_+-]{0,63}$"
@@ -606,7 +618,7 @@
         },
         "member": {
           "description": "The one file to take from the archive the source names, by its path in the archive. Place it with `to`.",
-          "$ref": "#/$defs/RepoPath"
+          "$ref": "#/$defs/ArchivePath"
         },
         "newline": {
           "description": "How a text source's lines end: lf (default) or crlf.",
@@ -614,8 +626,7 @@
         },
         "path": {
           "description": "A local file, relative to the recipe's folder. sha256 is optional.",
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/LocalPath"
         },
         "post": {
           "description": "A Luau hook run once every package is placed.",
@@ -1318,7 +1329,8 @@
       "properties": {
         "collisions": {
           "description": "What happens when two packages place the same path. Default: overwrite.",
-          "$ref": "#/$defs/Collisions"
+          "$ref": "#/$defs/Collisions",
+          "default": "overwrite"
         },
         "packages": {
           "description": "The packages, by name, placed in the order written.",

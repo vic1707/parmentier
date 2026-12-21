@@ -30,7 +30,7 @@ pub use self::{
     error::{Error, ErrorKind, Location, Result},
     fetch::{
         Network,
-        http::{Roots, Transport},
+        http::{BaseUrl, Roots, Transport},
     },
     hash::Sha256,
     plan::Plan,
@@ -144,14 +144,14 @@ fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
                         .collect();
                     json!({
                         "name": package.name.as_str(),
-                        "collisions": format!("{:?}", package.collisions),
+                        "collisions": package.collisions,
                         "placements": placements,
                     })
                 })
                 .collect();
             json!({
                 "name": target.name.as_str(),
-                "profile": format!("{:?}", target.profile),
+                "profile": target.profile,
                 "packages": packages,
             })
         })

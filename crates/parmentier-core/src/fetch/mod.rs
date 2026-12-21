@@ -25,7 +25,7 @@ use crate::{
     error::{ErrorKind, Result, read},
     hash::{Hashed, Sha256},
     plan::{FetchJob, JobKey, Plan},
-    recipe::Limits,
+    recipe::{Limits, source::HttpsUrl},
     sys,
 };
 
@@ -132,13 +132,14 @@ impl Fetcher<'_> {
         use crate::recipe::source::FileSource;
         match &job.source {
             FileSource::Path { path, sha256 } => {
+                let path = path.as_path();
                 let (mut file, _) = sys::open_regular(path).map_err(|error| read(path, error))?;
                 let mut hashed = Hashed::new(io::sink());
                 io::copy(&mut file, &mut hashed).map_err(|error| read(path, error))?;
                 let (_, actual, size) = hashed.finish();
                 check(*sha256, actual)?;
                 Ok(Blob::File {
-                    path: path.clone(),
+                    path: path.to_owned(),
                     size,
                     sha256: actual,
                 })
@@ -162,7 +163,7 @@ impl Fetcher<'_> {
                     return Ok(blob);
                 }
                 let http = self.online(&format!("{url} is not in the cache"))?;
-                self.download(http, url.as_url(), *sha256)
+                self.download(http, url, *sha256)
             }
             FileSource::Github { asset, sha256 } => {
                 if let Some(blob) = sha256.and_then(|sha256| self.cache.blob(sha256)) {
@@ -235,7 +236,7 @@ impl Fetcher<'_> {
         }
     }
 
-    fn download(&self, http: &Http, url: &reqwest::Url, sha256: Sha256) -> Result<Blob> {
+    fn download(&self, http: &Http, url: &HttpsUrl, sha256: Sha256) -> Result<Blob> {
         self.observer.progress(&format!("downloading {url}"));
         let mut pending = self.cache.pending()?;
         http.download(url, &mut pending)

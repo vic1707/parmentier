@@ -101,7 +101,7 @@ impl Placer<'_> {
                 Some(member) => {
                     let found = archives
                         .listing(&placement.job)?
-                        .member(member.as_str())
+                        .member(member)
                         .map_err(ErrorKind::Archive)?;
                     (found.blob.clone(), found.mode)
                 }

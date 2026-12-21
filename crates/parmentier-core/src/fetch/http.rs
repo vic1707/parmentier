@@ -8,7 +8,7 @@ use std::{
 };
 
 use reqwest::{
-    StatusCode, Url,
+    StatusCode,
     blocking::{Client, Response},
     header::{ACCEPT, AUTHORIZATION, HeaderValue},
     redirect::Policy,
@@ -27,23 +27,65 @@ pub enum Roots {
     Only(Vec<Vec<u8>>),
 }
 
+/// An HTTPS URL ending with `/`, which relative paths extend. Without the
+/// `/`, joining would replace its last part instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BaseUrl(HttpsUrl);
+
+impl BaseUrl {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let url = HttpsUrl::try_from(text.to_owned())?;
+        if !url.as_url().path().ends_with('/') || url.as_url().query().is_some() {
+            return Err(format!("{text}: a base URL ends with / and has no query"));
+        }
+        Ok(Self(url))
+    }
+
+    /// `path` below this URL. The result is still below it, whatever `path` holds.
+    pub(crate) fn join(&self, path: &str) -> Result<HttpsUrl, Failure> {
+        let joined = self
+            .0
+            .as_url()
+            .join(path)
+            .map_err(|error| format!("cannot make a URL of {self} and {path}: {error}"))?;
+        let joined = HttpsUrl::try_from(joined)?;
+        if self.holds(&joined) {
+            Ok(joined)
+        } else {
+            Err(format!("{path} leads outside {self}"))
+        }
+    }
+
+    /// Whether `url` is below this URL.
+    fn holds(&self, url: &HttpsUrl) -> bool {
+        url.as_str().starts_with(self.0.as_str())
+    }
+}
+
+impl std::fmt::Display for BaseUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 /// Where downloads go, and what they trust.
 #[derive(Clone, Debug)]
 pub struct Transport {
     pub roots: Roots,
     /// GitHub's API, such as `https://api.github.com/`.
-    pub github_api: Url,
+    pub github_api: BaseUrl,
     /// Where release assets download from, such as `https://github.com/`.
-    pub github_download: Url,
+    pub github_download: BaseUrl,
     /// Where files of commits download from, such as `https://raw.githubusercontent.com/`.
-    pub github_raw: Url,
+    pub github_raw: BaseUrl,
     /// A token for GitHub's API, which raises its rate limit. Sent only to `github_api`.
     pub github_token: Option<String>,
 }
 
 impl Default for Transport {
     fn default() -> Self {
-        let url = |text| Url::parse(text).unwrap_or_else(|_| unreachable!());
+        // These literals are valid base URLs: a test checks it.
+        let url = |text| BaseUrl::parse(text).unwrap_or_else(|_| unreachable!());
         Self {
             roots: Roots::Platform,
             github_api: url("https://api.github.com/"),
@@ -101,7 +143,7 @@ impl Http {
             .redirect(Policy::custom(|attempt| {
                 if attempt.previous().len() > 5 {
                     attempt.error("more than five redirects")
-                } else if HttpsUrl::allowed(attempt.url()) {
+                } else if HttpsUrl::try_from(attempt.url().clone()).is_ok() {
                     attempt.follow()
                 } else {
                     attempt.error("redirected to a URL that is not plain HTTPS")
@@ -116,13 +158,10 @@ impl Http {
         &self.transport
     }
 
-    fn response(&self, url: &Url) -> Result<Response, Failure> {
-        if !HttpsUrl::allowed(url) {
-            return Err("a download must use HTTPS, with no user, password or fragment".into());
-        }
-        let mut request = self.client.get(url.clone());
+    fn response(&self, url: &HttpsUrl) -> Result<Response, Failure> {
+        let mut request = self.client.get(url.as_url().clone());
         // Only URLs under the API's own URL are the API's: the token goes nowhere else.
-        let is_api = url.as_str().starts_with(self.transport.github_api.as_str());
+        let is_api = self.transport.github_api.holds(url);
         if is_api {
             request = request.header(ACCEPT, HeaderValue::from_static("application/vnd.github+json"));
             if let Some(token) = &self.transport.github_token {
@@ -149,7 +188,7 @@ impl Http {
     }
 
     /// Downloads a small file into memory, up to `limit` bytes.
-    pub(crate) fn fetch(&self, url: &Url, limit: u64) -> Result<Vec<u8>, Failure> {
+    pub(crate) fn fetch(&self, url: &HttpsUrl, limit: u64) -> Result<Vec<u8>, Failure> {
         let mut bytes = Vec::new();
         self.response(url)?
             .take(limit.saturating_add(1))
@@ -162,7 +201,7 @@ impl Http {
     }
 
     /// Streams a file of any size into `sink`.
-    pub(crate) fn download(&self, url: &Url, sink: &mut dyn Write) -> Result<u64, Failure> {
+    pub(crate) fn download(&self, url: &HttpsUrl, sink: &mut dyn Write) -> Result<u64, Failure> {
         io::copy(&mut self.response(url)?, sink).map_err(|error| format!("incomplete download: {error}"))
     }
 }
@@ -180,4 +219,30 @@ fn describe(error: &(dyn std::error::Error + 'static)) -> String {
         source = cause.source();
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_defaults_are_base_urls() {
+        let transport = Transport::default();
+        assert_eq!(transport.github_api.to_string(), "https://api.github.com/");
+        assert_eq!(transport.github_raw.to_string(), "https://raw.githubusercontent.com/");
+    }
+
+    #[test]
+    fn a_base_url_keeps_what_it_joins_below_it() {
+        assert!(BaseUrl::parse("https://example.org/api").is_err());
+        assert!(BaseUrl::parse("http://example.org/").is_err());
+        let base = BaseUrl::parse("https://example.org/api/").unwrap();
+        assert_eq!(
+            base.join("repos/o/r").unwrap().as_str(),
+            "https://example.org/api/repos/o/r"
+        );
+        for outside in ["../x", "/x", "https://other.org/", "//other.org/x"] {
+            assert!(base.join(outside).is_err(), "{outside}");
+        }
+    }
 }

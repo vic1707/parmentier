@@ -6,7 +6,6 @@ use std::{
     path::PathBuf,
 };
 
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
@@ -14,7 +13,7 @@ use super::http::{Failure, Http};
 use crate::{
     cache::Cache,
     hash::Sha256,
-    recipe::source::{Branch, Commit, GithubAsset, GithubFile, RepoName},
+    recipe::source::{Branch, Commit, GithubAsset, GithubFile, HttpsUrl, RepoName},
 };
 
 /// Largest release metadata read.
@@ -27,7 +26,7 @@ const COMPARISON_BYTES: u64 = 16 << 20;
 /// A release asset: where it downloads from, and the SHA-256 GitHub states.
 pub(crate) struct Release {
     pub name: String,
-    pub url: Url,
+    pub url: HttpsUrl,
     /// GitHub records digests for assets uploaded since June 2025.
     pub sha256: Option<Sha256>,
 }
@@ -56,19 +55,13 @@ fn url_path(text: &str) -> String {
         .collect()
 }
 
-fn join(base: &Url, path: &str) -> Result<Url, Failure> {
-    base.join(path)
-        .map_err(|error| format!("cannot make a URL of {base} and {path}: {error}"))
-}
-
 /// Finds the one asset of the release that the recipe's name or glob matches.
 pub(crate) fn find_asset(http: &Http, asset: &GithubAsset) -> Result<Release, Failure> {
     let (repo, tag) = (&asset.repo, &asset.tag);
     let transport = http.transport();
-    let url = join(
-        &transport.github_api,
-        &format!("repos/{repo}/releases/tags/{}", url_path(&tag.to_string())),
-    )?;
+    let url = transport
+        .github_api
+        .join(&format!("repos/{repo}/releases/tags/{tag}"))?;
     let metadata = http
         .fetch(&url, RELEASE_BYTES)
         .map_err(|error| format!("cannot read the {repo} release {tag}: {error}"))?;
@@ -110,14 +103,10 @@ pub(crate) fn find_asset(http: &Http, asset: &GithubAsset) -> Result<Release, Fa
         .and_then(|hex| hex.parse().ok());
     Ok(Release {
         name: found.name.clone(),
-        url: join(
-            &transport.github_download,
-            &format!(
-                "{repo}/releases/download/{}/{}",
-                url_path(&tag.to_string()),
-                url_path(&found.name)
-            ),
-        )?,
+        url: transport.github_download.join(&format!(
+            "{repo}/releases/download/{tag}/{}",
+            url_path(&found.name)
+        ))?,
         sha256,
     })
 }
@@ -161,7 +150,7 @@ struct Comparison {
 type Tree = BTreeMap<String, TreeEntry>;
 
 fn owner_and_name(repo: &RepoName) -> PathBuf {
-    repo.to_string().split('/').collect()
+    PathBuf::from(repo.owner()).join(repo.name())
 }
 
 /// Where the cache keeps the listing of a commit's tree. A commit never changes.
@@ -186,11 +175,13 @@ pub(crate) fn checked_record(file: &GithubFile) -> PathBuf {
 }
 
 /// Where the file downloads from.
-pub(crate) fn file_url(http: &Http, file: &GithubFile) -> Result<Url, Failure> {
-    join(
-        &http.transport().github_raw,
-        &format!("{}/{}/{}", file.repo, file.commit, url_path(file.path.as_str())),
-    )
+pub(crate) fn file_url(http: &Http, file: &GithubFile) -> Result<HttpsUrl, Failure> {
+    http.transport().github_raw.join(&format!(
+        "{}/{}/{}",
+        file.repo,
+        file.commit,
+        url_path(file.path.as_str())
+    ))
 }
 
 /// The file as the commit records it, from GitHub's listing of the commit's tree.
@@ -231,13 +222,10 @@ pub(crate) fn find_file(http: &Http, cache: &Cache, file: &GithubFile) -> Result
 
 /// Refuses a commit that is not on `branch`, as GitHub compares them.
 fn check_branch(http: &Http, repo: &RepoName, commit: Commit, branch: &Branch) -> Result<(), Failure> {
-    let url = join(
-        &http.transport().github_api,
-        &format!(
-            "repos/{repo}/compare/{}...{commit}?per_page=1",
-            url_path(branch.as_str())
-        ),
-    )?;
+    let url = http.transport().github_api.join(&format!(
+        "repos/{repo}/compare/{}...{commit}?per_page=1",
+        url_path(branch.as_str())
+    ))?;
     let branch = branch.as_str();
     let comparison = http
         .fetch(&url, COMPARISON_BYTES)
@@ -257,10 +245,10 @@ fn tree(http: &Http, cache: &Cache, repo: &RepoName, commit: Commit) -> Result<T
     if let Some(tree) = cache.record::<Tree>(&record) {
         return Ok(tree);
     }
-    let url = join(
-        &http.transport().github_api,
-        &format!("repos/{repo}/git/trees/{commit}?recursive=1"),
-    )?;
+    let url = http
+        .transport()
+        .github_api
+        .join(&format!("repos/{repo}/git/trees/{commit}?recursive=1"))?;
     let listing = http
         .fetch(&url, TREE_BYTES)
         .map_err(|error| format!("cannot list the files of the {repo} commit {commit}: {error}"))?;

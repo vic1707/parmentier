@@ -33,6 +33,9 @@ impl<'de> Visitor<'de> for HookVisitor {
     }
 
     fn visit_str<E: de::Error>(self, text: &str) -> Result<Hook, E> {
+        if text.is_empty() {
+            return Err(E::custom("a hook cannot be empty"));
+        }
         Ok(Hook::Text(text.to_owned()))
     }
 
@@ -40,7 +43,13 @@ impl<'de> Visitor<'de> for HookVisitor {
         let mut path = None;
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
-                "path" if path.is_none() => path = Some(map.next_value::<PathBuf>()?),
+                "path" if path.is_none() => {
+                    let value = map.next_value::<PathBuf>()?;
+                    if value.as_os_str().is_empty() {
+                        return Err(de::Error::custom("a hook's path cannot be empty"));
+                    }
+                    path = Some(value);
+                }
                 "path" => return Err(de::Error::duplicate_field("path")),
                 other => return Err(de::Error::unknown_field(other, &["path"])),
             }

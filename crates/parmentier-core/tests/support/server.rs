@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use parmentier_core::{Roots, Transport};
+use parmentier_core::{BaseUrl, Roots, Transport};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivateKeyDer};
 
@@ -108,9 +108,9 @@ impl Server {
     pub fn transport(&self) -> Transport {
         Transport {
             roots: Roots::Only(vec![self.root.clone()]),
-            github_api: self.url("/api/").parse().unwrap(),
-            github_download: self.url("/dl/").parse().unwrap(),
-            github_raw: self.url("/raw/").parse().unwrap(),
+            github_api: BaseUrl::parse(&self.url("/api/")).unwrap(),
+            github_download: BaseUrl::parse(&self.url("/dl/")).unwrap(),
+            github_raw: BaseUrl::parse(&self.url("/raw/")).unwrap(),
             github_token: None,
         }
     }

@@ -97,6 +97,14 @@ mod tests {
             ("bad name", "A: {path: a, to: /a}".to_owned()),
             ("hook with url", "a: {post: {url: x}}".to_owned()),
             ("bad collisions", "a: {path: a, to: /a, collisions: maybe}".to_owned()),
+            ("empty path", "a: {path: '', to: /a}".to_owned()),
+            ("empty hook", "a: {post: ''}".to_owned()),
+            ("empty hook path", "a: {post: {path: ''}}".to_owned()),
+            ("absolute member", "a: {path: a.zip, member: /x, to: /a}".to_owned()),
+            ("dot-dot member", "a: {path: a.zip, member: a/../x, to: /a}".to_owned()),
+            ("folder member", "a: {path: a.zip, member: a/, to: /a}".to_owned()),
+            ("backslash member", "a: {path: a.zip, member: 'a\\b', to: /a}".to_owned()),
+            ("drive member", "a: {path: a.zip, member: 'C:/x', to: /a}".to_owned()),
         ];
         let mut refused: Vec<(&'static str, String)> = packages
             .into_iter()
@@ -109,6 +117,8 @@ mod tests {
             ("no packages", "parmentier: 1\ntargets: {sd: {profile: posix, packages: {}}}".to_owned()),
             ("unknown profile", "parmentier: 1\ntargets: {sd: {profile: ntfs, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
             ("bad limit", "parmentier: 1\nlimits: {archive_member: 8 GB}\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+            ("zero limit", "parmentier: 1\nlimits: {archive_member: 0}\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
+            ("zero limit with a unit", "parmentier: 1\nlimits: {archive_total: 0 GiB}\ntargets: {sd: {profile: posix, packages: {a: {inline: aGk=, to: /a}}}}".to_owned()),
         ]);
         refused
     }

@@ -2,13 +2,13 @@
 //! Filesystem profiles: the path rules and size limits of the filesystem a
 //! tree is for.
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::recipe::path::TreePath;
 
 /// The filesystem a tree is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     /// FAT32: case ignored, no file of 4 GiB or more, DOS's characters and names refused.

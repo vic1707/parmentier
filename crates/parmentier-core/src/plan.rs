@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 //! The plan: what to fetch, once each, and where every file goes. Making it
 //! reads local metadata only and opens no connection.
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::Path};
 
 use crate::{
     error::{Location, Result, recipe},
@@ -15,7 +12,7 @@ use crate::{
         op::{Extract, Folder},
         package::{ArchiveOp, File, MainKind, Package},
         path::{DirPath, FilePath, TreePath},
-        source::{FileSource, RepoPath},
+        source::{ArchivePath, FileSource, GithubAsset, GithubFile, HttpsUrl, LocalPath},
     },
     sys,
 };
@@ -39,16 +36,17 @@ pub struct FetchJob {
     pub order: usize,
 }
 
-/// What makes two sources the same fetch.
+/// What makes two sources the same fetch: the source's own values, and the
+/// SHA-256 the recipe gives it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JobKey {
-    Path(PathBuf, Option<Sha256>),
-    Url(String, Sha256),
+    Path(LocalPath, Option<Sha256>),
+    Url(HttpsUrl, Sha256),
     /// Inline bytes or text, by the SHA-256 of the bytes written.
     Inline(Sha256, Option<Sha256>),
     InlineXz(Sha256, Option<Sha256>),
-    Github(String, Option<Sha256>),
-    GithubFile(String, Option<Sha256>),
+    Github(GithubAsset, Option<Sha256>),
+    GithubFile(GithubFile, Option<Sha256>),
 }
 
 #[derive(Clone, Debug)]
@@ -74,7 +72,7 @@ pub struct Placement {
     pub at: Location,
     pub job: JobKey,
     /// The one file of the archive to take.
-    pub member: Option<RepoPath>,
+    pub member: Option<ArchivePath>,
     pub op: Op,
 }
 
@@ -260,16 +258,17 @@ impl Planner<'_> {
     fn job(&mut self, source: FileSource, at: &Location) -> Result<JobKey> {
         let (key, source) = match source {
             FileSource::Path { path, sha256 } => {
-                let path = self.base.join(path);
+                let path = path.under(self.base);
                 // Checked now, so a missing file fails before any download.
-                sys::open_regular(&path).map_err(|error| crate::error::read(&path, error).at(at))?;
+                sys::open_regular(path.as_path())
+                    .map_err(|error| crate::error::read(path.as_path(), error).at(at))?;
                 (
                     JobKey::Path(path.clone(), sha256),
                     FileSource::Path { path, sha256 },
                 )
             }
             FileSource::Url { url, sha256 } => (
-                JobKey::Url(url.to_string(), sha256),
+                JobKey::Url(url.clone(), sha256),
                 FileSource::Url { url, sha256 },
             ),
             FileSource::Inline { bytes, sha256 } => (
@@ -281,16 +280,13 @@ impl Planner<'_> {
                 FileSource::InlineXz { compressed, sha256 },
             ),
             FileSource::Github { asset, sha256 } => (
-                JobKey::Github(asset.to_string(), sha256),
+                JobKey::Github(asset.clone(), sha256),
                 FileSource::Github { asset, sha256 },
             ),
-            FileSource::GithubFile { file, sha256 } => {
-                let branch = file.branch.as_ref().map(|b| b.as_str().to_owned());
-                (
-                    JobKey::GithubFile(format!("{file} {branch:?}"), sha256),
-                    FileSource::GithubFile { file, sha256 },
-                )
-            }
+            FileSource::GithubFile { file, sha256 } => (
+                JobKey::GithubFile(file.clone(), sha256),
+                FileSource::GithubFile { file, sha256 },
+            ),
         };
         let order = self.jobs.len();
         self.jobs.entry(key.clone()).or_insert_with(|| FetchJob {

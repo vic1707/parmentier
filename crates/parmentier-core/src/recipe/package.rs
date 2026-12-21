@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 //! Packages and their files: read as written, then checked into types that
 //! only hold what makes sense.
-use std::{borrow::Cow, path::PathBuf};
+use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
@@ -13,7 +13,9 @@ use super::{
     hook::Hook,
     op::{Extract, Folder},
     path::{DirPath, FilePath},
-    source::{Base64, FileSource, GithubAsset, GithubFile, HttpsUrl, Newline, RepoPath},
+    source::{
+        ArchivePath, Base64, FileSource, GithubAsset, GithubFile, HttpsUrl, LocalPath, Newline,
+    },
 };
 use crate::{
     error::{Location, Result, recipe},
@@ -73,7 +75,7 @@ pub struct FileEntry {
 pub enum File {
     Source {
         source: FileSource,
-        member: Option<RepoPath>,
+        member: Option<ArchivePath>,
         transform: Option<Hook>,
     },
     Text {
@@ -107,7 +109,7 @@ const PLACEMENTS: [&str; 4] = ["to", "unpack", "extract", "folder"];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSource {
-    path: Option<Spanned<PathBuf>>,
+    path: Option<Spanned<LocalPath>>,
     url: Option<Spanned<HttpsUrl>>,
     inline: Option<Spanned<Base64>>,
     inline_xz: Option<Spanned<Base64>>,
@@ -115,7 +117,7 @@ struct RawSource {
     github: Option<Spanned<GithubAsset>>,
     github_file: Option<Spanned<GithubFile>>,
     sha256: Option<Spanned<Sha256>>,
-    member: Option<Spanned<RepoPath>>,
+    member: Option<Spanned<ArchivePath>>,
     newline: Option<Spanned<Newline>>,
     transform: Option<Spanned<Hook>>,
 }
@@ -124,7 +126,7 @@ struct RawSource {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawPackage {
-    path: Option<Spanned<PathBuf>>,
+    path: Option<Spanned<LocalPath>>,
     url: Option<Spanned<HttpsUrl>>,
     inline: Option<Spanned<Base64>>,
     inline_xz: Option<Spanned<Base64>>,
@@ -132,7 +134,7 @@ pub(crate) struct RawPackage {
     github: Option<Spanned<GithubAsset>>,
     github_file: Option<Spanned<GithubFile>>,
     sha256: Option<Spanned<Sha256>>,
-    member: Option<Spanned<RepoPath>>,
+    member: Option<Spanned<ArchivePath>>,
     newline: Option<Spanned<Newline>>,
     transform: Option<Spanned<Hook>>,
     to: Option<Spanned<FilePath>>,
@@ -162,7 +164,7 @@ fn split<T>(spanned: Spanned<T>) -> (T, Pos) {
 
 /// What a source key gave, before it is checked.
 enum Given {
-    Source(FileSource, Pos),
+    Source(Box<FileSource>, Pos),
     Text(String, Pos),
 }
 
@@ -205,10 +207,10 @@ impl RawSource {
         let given = if let Some(spanned) = self.path {
             let at = pos(&spanned);
             Given::Source(
-                FileSource::Path {
+                Box::new(FileSource::Path {
                     path: spanned.value,
                     sha256: given_sha,
-                },
+                }),
                 at,
             )
         } else if let Some(spanned) = self.url {
@@ -220,46 +222,46 @@ impl RawSource {
                 .at(&at.on(location)));
             };
             Given::Source(
-                FileSource::Url {
+                Box::new(FileSource::Url {
                     url: spanned.value,
                     sha256,
-                },
+                }),
                 at,
             )
         } else if let Some(spanned) = self.inline {
             let at = pos(&spanned);
             Given::Source(
-                FileSource::Inline {
+                Box::new(FileSource::Inline {
                     bytes: spanned.value.0,
                     sha256: given_sha,
-                },
+                }),
                 at,
             )
         } else if let Some(spanned) = self.inline_xz {
             let at = pos(&spanned);
             Given::Source(
-                FileSource::InlineXz {
+                Box::new(FileSource::InlineXz {
                     compressed: spanned.value.0,
                     sha256: given_sha,
-                },
+                }),
                 at,
             )
         } else if let Some(spanned) = self.github {
             let at = pos(&spanned);
             Given::Source(
-                FileSource::Github {
+                Box::new(FileSource::Github {
                     asset: spanned.value,
                     sha256: given_sha,
-                },
+                }),
                 at,
             )
         } else if let Some(spanned) = self.github_file {
             let at = pos(&spanned);
             Given::Source(
-                FileSource::GithubFile {
+                Box::new(FileSource::GithubFile {
                     file: spanned.value,
                     sha256: given_sha,
-                },
+                }),
                 at,
             )
         } else if let Some(spanned) = self.text {
@@ -286,7 +288,7 @@ impl RawSource {
 
 /// The keys that qualify a source.
 struct SourceExtras {
-    member: Option<(RepoPath, Pos)>,
+    member: Option<(ArchivePath, Pos)>,
     newline: Option<(Newline, Pos)>,
     transform: Option<Hook>,
 }
@@ -315,7 +317,7 @@ fn file(given: Given, extras: SourceExtras, sha256: Option<Sha256>, at: &Locatio
                 );
             }
             Ok(File::Source {
-                source,
+                source: *source,
                 member: extras.member.map(|(member, _)| member),
                 transform: extras.transform,
             })
@@ -509,7 +511,7 @@ fn main(
                 return Err(recipe("the placement is missing").at(at));
             };
             MainKind::Archive {
-                source,
+                source: *source,
                 op,
                 transform: extras.transform,
             }
@@ -534,7 +536,7 @@ fn source_properties(generator: &mut SchemaGenerator) -> Map<String, Value> {
     };
     add(
         "path",
-        json_schema!({"type": "string", "minLength": 1}),
+        generator.subschema_for::<LocalPath>(),
         "A local file, relative to the recipe's folder. sha256 is optional.",
     );
     add(
@@ -574,7 +576,7 @@ fn source_properties(generator: &mut SchemaGenerator) -> Map<String, Value> {
     );
     add(
         "member",
-        generator.subschema_for::<RepoPath>(),
+        generator.subschema_for::<ArchivePath>(),
         "The one file to take from the archive the source names, by its path in the archive. Place it with `to`.",
     );
     add(
