@@ -1,16 +1,18 @@
-# kitbash design
+# parmentier design
 
-> `kitbash` is a placeholder name: the crate name is taken on crates.io. It is
-> the only spelling used (`kitbash`, `kitbash-core`, `kitbash_core`,
-> `KITBASH_CACHE`, `kitbash.lock`), so one case-aware search and replace
-> renames the project. Free names are proposed in [N9](#20-new-open-questions).
+parmentier is the project and its crates: `parmentier-core`, the library, and
+`parmentier`, which installs the `parm` command. Only the command is `parm`.
+Everything written in a file or the environment says `parmentier`, so it is
+never read as "param": `parmentier: 1` at the top of a recipe,
+`parmentier.lock`, `PARMENTIER_CACHE`, and the `.parmentier/` folder on a card.
 
-kitbash builds a directory tree from a recipe. The tree can be an SD card, a
+parmentier builds a directory tree from a recipe. The tree can be an SD card, a
 USB drive, a release bundle, or anything else. A recipe names **packages**.
 Each package says where its files come from, where they go, and which Luau
-hooks adjust them. kitbash fetches every file, checks it against its SHA-256,
+hooks adjust them. parmentier fetches every file, checks it against its SHA-256,
 places it, runs the hooks, and publishes the tree in one atomic rename. Two
-builds from the same recipe and the same lock give identical trees.
+builds from the same recipe and the same lock give identical trees: the same
+paths, bytes and modes.
 
 The core holds no console-specific code. Console rules, such as wiiform's
 `apps`, plug in through the `Generator` trait.
@@ -48,7 +50,7 @@ come from this revision.
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | License      | 0BSD. Every source file starts with `// SPDX-License-Identifier: 0BSD`. Code ported from wiiform is relicensed by its author. Dependencies must have permissive licenses, checked by a tool (see [16](#16-licenses-of-dependencies)).                                       |
 | Platforms    | Linux and macOS in v1. Everything that differs by OS sits in `sys/` (`sys/unix.rs`). Windows is added later as `sys/windows.rs`, without touching other modules.                                                                                                             |
-| Workspace    | `kitbash-core` is the library: no clap, no process exit, no printing. `kitbash` is the CLI. wiiform will depend on `kitbash-core`.                                                                                                                                           |
+| Workspace    | `parmentier-core` is the library: no clap, no process exit, no printing. `parmentier` is the CLI crate; its binary is `parm`. wiiform will depend on `parmentier-core`.                                                                                                                                           |
 | Phases       | Parse, plan, fetch, place, hooks, validate, publish. Each phase is a function from one data type to the next. Nothing fetches while deserializing: no thread-local `Scope`, unlike wiiform.                                                                                 |
 | Recipe shape | A target holds a **map of packages**, keyed by name, like wiiform's `apps`. There is no list of entries and no target-level hooks: every hook belongs to a package.                                                                                                         |
 | Example test | `examples/switch-basic.yaml` pins real releases with real hashes. Its test seeds a temporary cache with small synthetic archives stored under those real hashes, then builds with `--offline`. The cache trusts a blob's name (see [The cache](#7-the-cache)). |
@@ -63,15 +65,13 @@ documents are not, as in wiiform's `yaml.rs`.
 ### 2.1 Top level
 
 ```yaml
-kitbash: 1            # format version, required; only 1 exists
+parmentier: 1         # format version, required; only 1 exists
 limits: { … }         # optional; see 2.8
-modules:              # optional; Luau modules hooks may `require`
-  <name>: <source>
 targets:              # required; at least one
   <name>: <target>
 ```
 
-A target, package or module name is lower-case ASCII letters, digits, `-`,
+A target or package name is lower-case ASCII letters, digits, `-`,
 `_` and `+`. A target's name names its output folder when a build has several
 targets.
 
@@ -93,7 +93,7 @@ the 4 GiB check would be silently skipped.
 Packages are applied in the order the recipe lists them. When a target also
 holds Generator keys, the target's keys are taken in the order the recipe
 lists them, then each key's packages in order. YAML says a mapping has no
-order. kitbash, like wiiform, reads it in the order written, and says so in its
+order. parmentier, like wiiform, reads it in the order written, and says so in its
 documentation. The order only matters when two packages write the same path
 (see [Collisions](#81-collisions)).
 
@@ -104,7 +104,7 @@ A package is a name and up to four parts:
 | Part           | Keys                                                           | Meaning                                                                                                                                                 |
 | -------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Main source    | One source key, `sha256`, `member`, `newline`, `transform`     | The package's main file, usually an archive.                                                                                                           |
-| Placement      | One of `to`, `unpack`, `extract`, `folder`                      | Where the main source goes. Without one, an archive is unpacked at the root: `unpack: /` is the default.                                                 |
+| Placement      | One of `to`, `unpack`, `extract`, `folder`                      | Where the main source goes. Required with a main source: there is no default.                                                                           |
 | Extra files    | `files: { <path>: <file> }`                                    | More files the package owns, each at its own path. A file is a source with `sha256`, `member`, `newline` and `transform`, placed with `to` at its key. |
 | Hooks          | `post`, `check`                                                | Luau scripts that run once all packages are placed (see [Hooks](#10-hooks)).                                                                           |
 
@@ -114,7 +114,7 @@ files (see [8.1](#81-collisions)).
 A package needs a main source, `files`, or a hook. All three are optional, so
 a package can be:
 
-- one archive: `atmosphere: { github: … }`;
+- one archive: `atmosphere: { github: …, unpack: / }`;
 - an archive and extra files: Atmosphère with `fusee.bin`, sys-patch with its
   `config.ini`;
 - loose files only: `emummc: { files: { /emummc/emummc.txt: { url: … } } }`,
@@ -124,9 +124,10 @@ a package can be:
 The package's name labels everything it does, in errors, notices, and (in M3)
 the ownership manifest that `sync` uses.
 
-A main source that is not an archive needs `to`: there is nothing to unpack.
-The error says so: "package fusee: fusee.bin is not a zip or RAR archive:
-give `to`".
+A main source always names its placement, even `unpack: /`. Nothing is
+implied. A placement that needs an archive, used on a file that is not one,
+stops the build: "package fusee: fusee.bin is not a zip or RAR archive: use
+`to`".
 
 ### 2.4 Sources
 
@@ -166,6 +167,7 @@ recipe's folder: the recipe's author runs the build.
 bootmii-sd-files:
   url: https://wii.hacks.guide/assets/files/bootmii_sd_files.zip
   sha256: 02973f1403f4de00c5f615eaa99ccc9e032476b378f1a18f62d64a056628e9e0
+  unpack: /
 ```
 
 **inline** and **inline_xz**
@@ -187,6 +189,7 @@ Whitespace inside the base64 is ignored, as in wiiform.
 ```yaml
 sys-patch:
   github: { repo: impeeza/sys-patch, tag: v1.6.3.0, asset: "sys-patch-*.zip" }
+  unpack: /
   files:
     /config/sys-patch/config.ini:
       text: |
@@ -198,7 +201,7 @@ sys-patch:
       newline: lf        # lf (default) | crlf
 ```
 
-YAML's block chomping indicator controls the trailing newlines. kitbash adds
+YAML's block chomping indicator controls the trailing newlines. parmentier adds
 no option for them:
 
 | Indicator | Trailing newlines                    |
@@ -222,6 +225,7 @@ atmosphere:
     repo: Atmosphere-NX/Atmosphere
     tag: 1.12.3
     asset: "atmosphere-*+hbmenu-3.6.1.zip"
+  unpack: /
 ```
 
 `asset` is a file name or a glob. The glob must match exactly one asset of the
@@ -252,14 +256,14 @@ nintendont:
 ```
 
 `commit` is the full 40-digit hash, since a branch, tag or short hash could
-move. kitbash lists the commit's tree through the GitHub API (one request per
+move. parmentier lists the commit's tree through the GitHub API (one request per
 commit) and checks the download against the git blob hash and size that the
 commit records. This is ported from wiiform's `github.rs` (`RepoFile::find`,
 `BlobCheck`). The file comes from the commit even when `branch` is given.
 
 ### 2.5 Placement
 
-A main source has at most one placement. Without one, it is `unpack: /`.
+A main source has exactly one placement. There is no default.
 
 **to**: copy the file (or the chosen `member`) to a file path. The root is not
 a file path, so `to: /` is refused when the recipe is read. `files` entries are
@@ -271,8 +275,7 @@ always placed this way, at their key.
   to: /switch/Switch_90DNS_tester.nro
 ```
 
-**unpack**: unpack the whole archive into a folder. Only needed for a folder
-other than the root.
+**unpack**: unpack the whole archive into a folder, `/` for the root.
 
 ```yaml
 bootlogos:
@@ -318,27 +321,19 @@ Hooks belong to what they change:
 | `post`      | On a package                        | Once every package is placed, in package order             |
 | `check`     | On a package                        | After every `post`, read-only; may stop the build          |
 
-A hook is written either as Luau text, or as a script and its parameters:
+A hook is Luau, written in the recipe or kept in a local file beside it:
 
 ```yaml
 post: |
   tree:rename("hbmenu.nro", "switch/hbmenu.nro")
 
-transform:
-  script: { github_file: { repo: me/kit-hooks, commit: …, path: patch.luau } }
-  with: { offset: 16 }
+transform: { path: hooks/patch.luau }
 ```
 
-The short form is a `text` script with no `with`. The long form's `script` is
-any source, cached and checked like any other file. A script from a `url`
-needs its `sha256`.
-
-`modules` declares the only names `require` may load:
-
-```yaml
-modules:
-  ini: { github_file: { repo: me/luau-libs, commit: …, path: ini.luau } }
-```
+Hooks are a last resort, kept small on purpose (N11). There are no shared
+modules, no `require`, no parameters, and no remote scripts. A hook is one
+script, read whole, and what it does is visible from the recipe. A package
+has at most one hook of each kind.
 
 ### 2.7 A worked example: `examples/switch-basic.yaml`
 
@@ -347,7 +342,7 @@ sources are real. The `github` sources use the digests that GitHub publishes,
 so they need no `sha256`. The Renovate comments are optional.
 
 ```yaml
-kitbash: 1
+parmentier: 1
 targets:
   sd:
     profile: fat32
@@ -356,12 +351,14 @@ targets:
       atmosphere:
         # renovate: datasource=github-releases depName=Atmosphere-NX/Atmosphere
         github: { repo: Atmosphere-NX/Atmosphere, tag: 1.12.3, asset: "atmosphere-*+hbl-2.4.5+hbmenu-3.6.1.zip" }
+        unpack: /
         files:
           /bootloader/payloads/fusee.bin:
             github: { repo: Atmosphere-NX/Atmosphere, tag: 1.12.3, asset: fusee.bin }
       hekate:
         # renovate: datasource=github-releases depName=CTCaer/hekate
         github: { repo: CTCaer/hekate, tag: v6.5.6, asset: "hekate_ctcaer_*_Nyx_1.9.5.zip" }
+        unpack: /
         files:
           /bootloader/hekate_ipl.ini:
             url: https://switch.hacks.guide/files/emu/hekate_ipl.ini
@@ -369,6 +366,7 @@ targets:
       bootlogos:
         url: https://switch.hacks.guide/files/bootlogos.zip
         sha256: f012711e9c027d5aef4110eeab44d073b57817841c9b0331d720e14fd554b423
+        unpack: /
       emummc:
         files:
           /emummc/emummc.txt:
@@ -386,6 +384,7 @@ targets:
       sys-patch:
         # renovate: datasource=github-releases depName=impeeza/sys-patch
         github: { repo: impeeza/sys-patch, tag: v1.6.3.0, asset: "sys-patch-*.zip" }
+        unpack: /
         files:
           /config/sys-patch/config.ini:
             text: |
@@ -421,7 +420,7 @@ Each version is one plain YAML value, so a Renovate regex manager can update it
 from a comment, as wiiform recipes already do. A `github` source with no
 `sha256` and an asset glob needs nothing else changed. A `url` source pinned by
 `sha256` fails on purpose when upstream changes, and its error shows the new
-hash. M3's lockfile adds `kitbash update`, which does the same job without
+hash. M3's lockfile adds `parm update`, which does the same job without
 Renovate.
 
 ## 3. The typed model and the schema
@@ -484,7 +483,7 @@ spell it.
 ### 3.2 From YAML to types
 
 wiiform puts `#[serde(flatten)]` beside `deny_unknown_fields` and collects
-unknown keys by hand. kitbash avoids `flatten` entirely:
+unknown keys by hand. parmentier avoids `flatten` entirely:
 
 1. serde-saphyr reads each package and each file into a raw struct. A raw
    struct lists every possible key as an `Option`, with `deny_unknown_fields`.
@@ -508,12 +507,12 @@ which generalizes wiiform's `schema::sha256_for_url`, emits sources as a
 - `required: [sha256]` on the `url` branch;
 - in a package, `to` required beside `member` or `text`, and archive ops
   forbidden there;
-- a hook as either a string or `{script, with}`.
+- a hook as either Luau text or `{path}`.
 
 Two rules stay outside the schema, because only the network knows them: a
 `github` asset's need for `sha256`, and a glob matching exactly one asset.
 
-`kitbash schema` prints the schema. `schema/kitbash.schema.json` is committed,
+`parm schema` prints the schema. `schema/parmentier.schema.json` is committed,
 and published at a stable URL per tag, for the `yaml-language-server` comment
 wiiform recipes already use. Two tests guard it:
 
@@ -533,7 +532,7 @@ YAML ──parse──▶ Recipe ──plan──▶ Plan ──fetch──▶ F
           OUT ◀──publish── Staged ◀──materialize── Tree ◀──validate── hooks
 ```
 
-`kitbash check` runs parse and plan only. It opens no connection.
+`parm check` runs parse and plan only. It opens no connection.
 
 | Phase       | Input → output                         | I/O                          | What it does                                                                                                                                                                                                                                                                                  |
 | ----------- | -------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -546,7 +545,7 @@ YAML ──parse──▶ Recipe ──plan──▶ Plan ──fetch──▶ F
 | materialize | `&Tree` → `Staged`                     | Writes the staging folder    | Writes the tree, in sorted order, to a staging folder beside the output.                                                                                                                                                                                                                      |
 | publish     | `Staged` → `()`                        | One rename                   | Renames the staging folder to the output, refusing to replace anything.                                                                                                                                                                                                                       |
 
-The brief lists validate before publish. kitbash also writes the tree between
+The brief lists validate before publish. parmentier also writes the tree between
 them, so nothing reaches disk until the tree is known to be valid.
 
 ### 4.1 Data types
@@ -554,7 +553,6 @@ them, so nothing reaches disk until the tree is known to be valid.
 ```rust
 pub struct Plan {
     pub jobs: BTreeMap<JobKey, FetchJob>,       // deduplicated sources
-    pub modules: BTreeMap<Name, JobKey>,
     pub limits: Limits,
     pub targets: Vec<TargetPlan>,               // recipe order
 }
@@ -602,8 +600,7 @@ The library never prints. It reports progress and notices through an
 The identity is the SHA-256 of a canonical JSON form of the plan, after fetch
 has resolved every hash. It covers each source's final hash and each
 placement, each target's profile and collision policy, the limits, and each
-hook's identity (its script's hash, its `with` values in canonical JSON, and
-the hashes of the declared modules). The identity stands in for "the lock
+hook's identity (its script's hash). The identity stands in for "the lock
 hash" until M3 adds a lockfile. It seeds `math.random`.
 
 ### 4.3 Offline builds
@@ -617,11 +614,11 @@ With `--offline`, every job must already be in the cache:
 - `github_file` needs its blob and a record in the cache saying the blob was
   checked against that commit (see [The cache](#7-the-cache)).
 
-`kitbash check` never needs any of these. It never fetches.
+`parm check` never needs any of these. It never fetches.
 
 ## 5. Module map
 
-`kitbash-core/src`:
+`parmentier-core/src`:
 
 | Module                 | Origin                                                                                                                                                                                                |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -652,13 +649,13 @@ With `--offline`, every job must already be in the cache:
 | `generator.rs`         | New, modelled on `device.rs` (`Kind`: `files`, `named_folders`, `made_folders`).                                                                                                                       |
 | `hooks/mod.rs`         | New (M2): runs `transform`, `post` and `check`.                                                                                                                                                        |
 | `hooks/sandbox.rs`     | New (M2): the Luau state, its limits and globals.                                                                                                                                                      |
-| `hooks/api.rs`         | New (M2): `tree`, `log`, `sha256`, `require`.                                                                                                                                                          |
+| `hooks/api.rs`         | New (M2): `tree`, `log`, `sha256`.                                                                                                                                                                     |
 | `hooks/codec.rs`       | New (M2): `json`, `yaml` and `ini`.                                                                                                                                                                    |
 | `materialize.rs`       | Ported from wiiform-cli `workflow.rs` (`write_tree`, `write_blob`).                                                                                                                                    |
 | `publish.rs`           | Ported from wiiform-cli `workflow.rs` (`publish`, `validate_output`).                                                                                                                                  |
-| `sys/unix.rs`          | Ported from `files.rs` (the `O_NONBLOCK` open) and wiiform-cli `workflow.rs` (`renameat_with` and `NOREPLACE`). New: modes and times.                                                                  |
+| `sys/unix.rs`          | Ported from `files.rs` (the `O_NONBLOCK` open) and wiiform-cli `workflow.rs` (`renameat_with` and `NOREPLACE`). New: modes.                                                                  |
 
-`kitbash/src` (the CLI): `main.rs` and `cli.rs`. Both are new: clap, anyhow,
+`parmentier/src` (the CLI, binary `parm`): `main.rs` and `cli.rs`. Both are new: clap, anyhow,
 printing, exit codes.
 
 `examples/apps-generator`: a crate that ports wiiform's `device/app.rs`
@@ -667,11 +664,11 @@ core.
 
 Left in wiiform: `device/app.rs`, `device/bootmii.rs`, `device/rvloader.rs`,
 `nand/*`, `save/*`, `wad.rs`, and `defaults.rs`. Once wiiform depends on
-kitbash-core, `apps`, `bootmii` and `rvloader` become wiiform's Generators.
+parmentier-core, `apps`, `bootmii` and `rvloader` become wiiform's Generators.
 
 ## 6. Archives
 
-kitbash reads zip and RAR archives (RAR 1.3 to 7), told apart by their first
+parmentier reads zip and RAR archives (RAR 1.3 to 7), told apart by their first
 bytes, as wiiform's `archive.rs` does. A zip may start with a self-extracting
 stub.
 
@@ -690,13 +687,13 @@ New:
   written. Absolute paths, `..`, empty parts, drive letters (`C:`) and NUL are
   refused. This stops zip-slip. A zip name with `\` becomes `/`, as for RAR.
 - **Links**: a zip entry whose Unix mode is a symbolic link, or any RAR
-  redirection, is refused. wiiform already refuses both. kitbash adds a test
+  redirection, is refused. wiiform already refuses both. parmentier adds a test
   for each.
 - **Limits**: each member, and the archive's total, are counted while they are
   copied. The size an archive claims is never trusted. The defaults are
   `limits.archive_member` (8 GiB) and `limits.archive_total` (32 GiB).
 - **Empty files** are kept. Atmosphère's `boot2.flag` is one. wiiform refuses
-  an empty `member`. kitbash does not.
+  an empty `member`. parmentier does not.
 - **Folders**: `unpack` keeps the archive's empty folders, such as
   `atmosphere/flags/`, so the tree matches the archive. `extract` and `folder`
   keep the empty folders under what they select. A recipe cannot make an empty
@@ -713,11 +710,11 @@ hook.
 
 ## 7. The cache
 
-`KITBASH_CACHE` names the cache folder. Without it, a fresh folder is made for
+`PARMENTIER_CACHE` names the cache folder. Without it, a fresh folder is made for
 the build and removed at the end. Both cases work the same way.
 
 ```
-$KITBASH_CACHE/
+$PARMENTIER_CACHE/
   blobs/ab/abcdef…            files, by SHA-256, the first byte as a folder
   partial/                     files being written; same filesystem as blobs/
   rar/<archive sha256>.json    the members of an unpacked solid RAR → their blobs
@@ -731,13 +728,13 @@ synced and then renamed into `blobs/`. An interrupted download never leaves a
 blob under a name a later build would trust. This is wiiform's `Pending`.
 
 A blob is trusted by its name. It is not hashed again on each use. The cache is
-treated as part of the building machine. `kitbash cache verify` hashes every
+treated as part of the building machine. `parm cache verify` hashes every
 blob and removes those whose content does not match their name.
 
 Release metadata is not cached, since a release can change. Commit trees are
 cached, since a commit cannot.
 
-`kitbash cache path` prints the cache folder. `kitbash cache gc
+`parm cache path` prints the cache folder. `parm cache gc
 [--older-than DAYS]` removes partial files, and blobs whose `used` stamp is
 older than 30 days by default.
 
@@ -801,12 +798,12 @@ Paths from archives and hooks are checked in validate.
 
 ### 9.1 Publishing
 
-- `kitbash build` without `--target` builds every target. The output then holds
+- `parm build` without `--target` builds every target. The output then holds
   one folder per target, named after it. With `--target NAME`, it builds that
   target only, and the output is its tree.
 - The output folder must not exist. The plan checks this early. The final
   rename checks it again, refusing to replace anything.
-- The staging folder is made beside the output, as `.kitbash-<random>`, so the
+- The staging folder is made beside the output, as `.parmentier-<random>`, so the
   rename stays on one filesystem.
 - Files are written in sorted order and synced. Then the staging folder is
   synced and renamed with `NOREPLACE` (`renameat2` on Linux, `renameatx_np`
@@ -822,16 +819,15 @@ Paths from archives and hooks are checked in validate.
   group and others). The setuid, setgid and sticky bits are dropped (N6). A
   file from any other source is `0644`, and a folder is `0755`. A hook can set
   a mode with `tree:mode(p, m)`.
-- **Times**: every file and folder gets one time, the build's. It is
-  `SOURCE_DATE_EPOCH` when that is set, and the time the build started
-  otherwise. In M3, a build from a lock uses the lock's time instead, so it is
-  reproducible without setting anything. FAT stores times in 2-second steps
-  from 1980, so the time is rounded down to an even second, and any time before
-  1980 becomes 1980-01-01.
+- **Times** are not set. Every file and folder has the time it was written,
+  as any copy would. Nothing in parmentier compares times: the cache, the
+  checks and M3's `sync` all compare hashes. An updated file gets a new time,
+  and an unchanged one keeps its own. Only M3's zip and image formats store
+  times inside a file, and they use a fixed time (see [18.3](#183-output-formats)).
 - Hooks see no clock. `math.random` is seeded from the build identity. The
   `json`, `yaml` and `ini` encoders sort their keys.
-- A test sets `SOURCE_DATE_EPOCH`, builds the same recipe twice into two
-  folders, and compares the paths, the bytes, the modes and the times.
+- A test builds the same recipe twice into two folders, and compares the
+  paths, the bytes and the modes.
 
 ## 10. Hooks
 
@@ -843,9 +839,9 @@ Every hook belongs to a package or to one of its files:
 
 | Hook        | Runs                                                        | Receives                                                       | Does                                                                                                                            |
 | ----------- | ----------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `transform` | After its source is fetched and checked, before placement   | The bytes or, for an archive, the listing; plus `with`         | Returns new bytes, or the names to keep                                                                                         |
-| `post`      | After every package is placed, in package order             | A read-write `tree`, plus `with`                               | Reads, writes, copies, removes, renames, sets modes. Writes onto another package's file go through the collision policy (8.1). |
-| `check`     | After every `post`, in package order                        | A read-only `tree`, plus `with`                                | `error(msg)` stops the build with the package's name and `msg`                                                                  |
+| `transform` | After its source is fetched and checked, before placement   | The bytes or, for an archive, the listing                      | Returns new bytes, or the names to keep                                                                                         |
+| `post`      | After every package is placed, in package order             | A read-write `tree`                                            | Reads, writes, copies, removes, renames, sets modes. Writes onto another package's file go through the collision policy (8.1). |
+| `check`     | After every `post`, in package order                        | A read-only `tree`                                             | `error(msg)` stops the build with the package's name and `msg`                                                                  |
 
 These three points cover the brief's four. The brief's `generate` returned
 files that went through the collision policy. A `post` hook's writes now do
@@ -868,19 +864,17 @@ Nothing else exists in a script's environment:
   `tree:copy` copies a blob without loading it into Luau, so large files do not
   count against the memory limit. `tree:write` stores the bytes in the cache as
   a blob. Files never pass through the host filesystem by path.
-- `with`, the hook's parameters, converted through serde.
 - `log.info(msg)` and `log.warn(msg)`. They go to the `Observer`, labelled
   with the package. `print` is `log.info`.
 - `json.encode`, `json.decode`, `yaml.encode`, `yaml.decode`, `ini.encode`,
   `ini.decode`. Encoders sort keys. The INI codec is about a hundred lines in
-  kitbash, not a dependency. It handles sections, `key=value`, `;` and `#`
+  parmentier, not a dependency. It handles sections, `key=value`, `;` and `#`
   comments, and keeps the order of decoded keys within a section.
 - `sha256(bytes)`, returning 64 lower-case hex digits.
-- `require(name)`, for names under the recipe's `modules` only. A module is
-  loaded once per hook run, in the same sandbox.
 - The Luau standard libraries `string`, `table`, `math`, `utf8`, `buffer` and
   `bit32`. Everything else is removed: `os`, `io`, `debug`, `coroutine`,
-  `loadstring`, `load`, `getfenv`, `setfenv`, `collectgarbage`, `newproxy`.
+  `loadstring`, `load`, `require`, `getfenv`, `setfenv`, `collectgarbage`,
+  `newproxy`.
 
 ### 10.3 Sandbox settings
 
@@ -900,14 +894,12 @@ For every hook run:
    stops with "package sphaira: post hook ran too long: it may loop forever".
    The default is set in M2, after measuring.
 
-A hook's identity is the hash of its script, its `with` values in canonical
-JSON, and the hashes of the declared modules. It is part of the build
-identity.
+A hook's identity is the hash of its script. It is part of the build identity.
 
 ## 11. The Generator trait
 
 wiiform's `Kind` trait lets a device add one settings key, with the files,
-named folders and made folders that key implies. kitbash generalizes it. A host
+named folders and made folders that key implies. parmentier generalizes it. A host
 crate registers Generators, and each adds one key to targets:
 
 ```rust
@@ -934,7 +926,7 @@ pub trait Place: Send + Sync {
 
 Most Generators are a kind of package: the same sources, `files`, hooks and
 collision override, with a different default placement and a few keys of
-their own. kitbash-core provides the type for that:
+their own. parmentier-core provides the type for that:
 
 ```rust
 /// A map of packages, each with the extra keys `E`, read in recipe order.
@@ -1010,19 +1002,19 @@ No `unwrap` or `expect` outside tests. Clippy enforces it (`unwrap_used` and
 ## 13. Command line
 
 ```
-kitbash build RECIPE -o OUT [--target NAME] [--offline] [--base DIR]
-kitbash check RECIPE [--base DIR]
-kitbash schema
-kitbash cache path
-kitbash cache gc [--older-than DAYS]
-kitbash cache verify
+parm build RECIPE -o OUT [--target NAME] [--offline] [--base DIR]
+parm check RECIPE [--base DIR]
+parm schema
+parm cache path
+parm cache gc [--older-than DAYS]
+parm cache verify
 ```
 
 - `build` runs every phase, for every target or for `--target`. Notices go to
   stderr. Exit code 0 on success, 1 on any build error, 2 on a usage error.
 - `check` runs parse and plan. It prints one line per placement.
 - `schema` prints the JSON Schema of the core, without Generators.
-- `cache` needs `KITBASH_CACHE`. Without it, `cache path` says no cache is set
+- `cache` needs `PARMENTIER_CACHE`. Without it, `cache path` says no cache is set
   and exits 1.
 
 `RECIPE` may be `-` for stdin, so an encrypted recipe can be piped from
@@ -1072,7 +1064,7 @@ left out: the newtypes are few enough to write by hand.
 
 ## 16. Licenses of dependencies
 
-kitbash is 0BSD, and stays usable by anyone, closed or open. Every crate it
+parmentier is 0BSD, and stays usable by anyone, closed or open. Every crate it
 links must have a permissive license.
 
 **Allowed**: MIT, MIT-0, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause,
@@ -1130,7 +1122,7 @@ that fails it is either replaced or added to this document with its reason.
   onto another package's file, and case folding per profile.
 - `cargo deny check licenses`.
 - M2 adds hook escape tests: calling `io`, `os`, `debug`, `coroutine`,
-  `loadstring`, `getfenv`, and `require` of an undeclared module;
+  `loadstring`, `getfenv` and `require`;
   `tree:read("../x")` and `tree:read("/etc/passwd")`; an infinite loop; a
   memory blow-up; `string.rep` with a huge count; changing the globals another
   script sees; writing from a `check` hook.
@@ -1144,23 +1136,22 @@ No code yet. These notes shape M1 so M3 needs no rework.
 
 ### 18.1 Lockfile
 
-`kitbash lock RECIPE` writes `kitbash.lock` beside the recipe.
-`kitbash update RECIPE [PACKAGE…]` refreshes it, all of it or the named
+`parm lock RECIPE` writes `parmentier.lock` beside the recipe.
+`parm update RECIPE [PACKAGE…]` refreshes it, all of it or the named
 packages. A lock lists, per job: the resolved tag (from `latest` or a semver
 range such as `^1.12`), the resolved asset name (from a glob), the download
 URL, and the `sha256`. It records the hash of the recipe it was made from, and
-the time it was made.
+the time it was made, for the formats that store times.
 
 When a lock exists, `build` uses it and only it. A recipe that changed since
-the lock stops the build with "run kitbash lock". `--offline` then works for
+the lock stops the build with "run parm lock". `--offline` then works for
 every source, since every hash is known. The lock's hash replaces the build
-identity as the seed of `math.random`, and the lock's time is the time of every
-file.
+identity as the seed of `math.random`.
 
 ### 18.2 `sync`
 
-`kitbash sync RECIPE --to CARD` updates an existing card in place. The card
-holds an ownership manifest, `.kitbash/manifest.json`. It lists each file the
+`parm sync RECIPE --to CARD` updates an existing card in place. The card
+holds an ownership manifest, `.parmentier/manifest.json`. It lists each file the
 last build placed, with its hash and its owning package, plus the recipe's
 identity.
 
@@ -1185,74 +1176,66 @@ report changes by package: "sphaira 1.1.4 → 1.1.5: 2 files replaced".
 
 `build --format dir|zip|fat32-image`. `dir` is the default.
 
-- **zip**: members in sorted order, every time set to the build's time, no
-  extra fields, a fixed deflate level, and the tree's modes.
+- **zip**: members in sorted order, no extra fields, a fixed deflate level,
+  and the tree's modes. Every time is one fixed time: the lock's, or
+  `SOURCE_DATE_EPOCH`, or the build's start. FAT and zip store times in
+  2-second steps from 1980, so the time is rounded down to an even second, and
+  any earlier time becomes 1980-01-01.
 - **fat32 image**: an image file of a given `--size`, or the smallest size that
   fits. It needs a FAT writer, such as the `fatfs` crate (MIT), to be justified
-  then. The volume ID comes from the build identity. Every time is the build's,
-  and files are added in sorted order, so the image is reproducible.
+  then. The volume ID comes from the build identity. Every time is the same fixed
+  time as for zip, and files are added in sorted order, so the image is
+  reproducible.
 
 Both formats are written to a temporary file and renamed, like `dir`.
 
 ## 19. Decision log
 
-Answers to the first round of questions. Any of them can be reopened.
+Answers so far. Any of them can be reopened.
 
-| #  | Question                          | Answer                                                                                                                                                         |
-| -- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1  | Collisions inside one package     | Always an error.                                                                                                                                               |
-| 2  | Empty folders                     | Kept from archives. A recipe cannot make one by itself. Generators and hooks can.                                                                              |
-| 3  | Modes                             | Archive permissions are kept, on every profile. A `mode` key may come later if needed. Hooks have `tree:mode`. Setuid, setgid and sticky are dropped (N6).    |
-| 4  | Modification times                | The build's time: `SOURCE_DATE_EPOCH` if set, else when the build started. From M3, the lock's time (N10).                                                     |
-| 5  | Cache trust                       | Trust names. `kitbash cache verify` checks every blob.                                                                                                         |
-| 6  | `cache gc`                        | Partial files, and blobs unused for 30 days. `--older-than DAYS`.                                                                                              |
-| 7  | Limits                            | Defaults as proposed. A top-level `limits:` key may change them, and is part of the build identity.                                                            |
-| 8  | FAT names                         | Reserved names and trailing dots or spaces are refused. Paths are compared in NFC, names kept as written.                                                      |
-| 9  | Floating refs                     | Refused until M3.                                                                                                                                              |
-| 10 | Crate name                        | `kitbash` is taken. It stays as the placeholder token until a name is chosen (N9).                                                                             |
-| 11 | `coroutine`                       | Not available. Luau's standard libraries do not need it.                                                                                                       |
-| 12 | Switch example                    | sys-patch gets `/config/sys-patch/config.ini` with its documented defaults. Atmosphère's hbmenu moves to `/switch/hbmenu.nro`, where sphaira would put it.    |
-| 13 | Asset globs                       | Accepted.                                                                                                                                                      |
-| 14 | Several targets                   | No `--target` builds every target, one folder each. `--target NAME` builds one.                                                                                |
-| —  | Recipe shape (review comment)     | A map of named packages per target, each owning its hooks. No list of entries, no target-level hooks. `unpack: /` is the default.                              |
-| —  | Licenses (review comment)         | Permissive only, checked by `cargo deny` (see [16](#16-licenses-of-dependencies)).                                                                             |
+| #   | Question                          | Answer                                                                                                                                                                       |
+| --- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Collisions inside one package     | Always an error.                                                                                                                                                             |
+| 2   | Empty folders                     | Kept from archives. A recipe cannot make one by itself. Generators and hooks can.                                                                                            |
+| 3   | Modes                             | Archive permissions are kept, on every profile, except setuid, setgid and sticky (N6). A `mode` key may come later if needed. Hooks have `tree:mode`.                       |
+| 4   | Modification times                | Not set: files have the time they were written. Only zip and image outputs (M3) use a fixed time (N10).                                                                      |
+| 5   | Cache trust                       | Trust names. `parm cache verify` checks every blob.                                                                                                                          |
+| 6   | `cache gc`                        | Partial files, and blobs unused for 30 days. `--older-than DAYS`.                                                                                                            |
+| 7   | Limits                            | Defaults as proposed. A top-level `limits:` key may change them, and is part of the build identity.                                                                          |
+| 8   | FAT names                         | Reserved names and trailing dots or spaces are refused. Paths are compared in NFC, names kept as written.                                                                    |
+| 9   | Floating refs                     | Refused until M3.                                                                                                                                                            |
+| 10  | Name                              | `parmentier` for the project, the crates and everything in files or the environment. `parm` for the command only, so a recipe never reads "param".                         |
+| 11  | `coroutine`                       | Not available.                                                                                                                                                               |
+| 12  | Switch example                    | sys-patch gets `/config/sys-patch/config.ini` with its documented defaults. Atmosphère's hbmenu moves to `/switch/hbmenu.nro`, where sphaira would put it.                  |
+| 13  | Asset globs                       | Accepted.                                                                                                                                                                    |
+| 14  | Several targets                   | No `--target` builds every target, one folder each. `--target NAME` builds one.                                                                                              |
+| N1  | Hook writes and collisions        | Through the collision policy, so a strict target stays strict.                                                                                                               |
+| N2  | Default placement                 | None. Every main source names its placement, `unpack: /` included. Stricter is better.                                                                                       |
+| N3  | Package order                     | The order written, documented. Only collisions show it.                                                                                                                      |
+| N4  | Hooks per point, modules          | One hook of each kind per package. No modules, no `require`. Hooks are discouraged and stay small.                                                                          |
+| N5  | Script-only packages              | Allowed.                                                                                                                                                                     |
+| N6  | Special mode bits                 | Dropped.                                                                                                                                                                     |
+| N7  | TLS crypto                        | `ring`, if reqwest 0.13 allows choosing it.                                                                                                                                  |
+| N8  | MPL-2.0                           | Refused. If a crate that cannot be replaced needs it, stop and ask.                                                                                                          |
+| N9  | Name                              | `parmentier` (see 10).                                                                                                                                                       |
+| N10 | Times                             | As 4. Equality of two builds means the same paths, bytes and modes.                                                                                                          |
+| —   | Recipe shape (review comment)     | A map of named packages per target, each owning its hooks. No list of entries, no target-level hooks.                                                                        |
+| —   | Licenses (review comment)         | Permissive only, checked by `cargo deny` (see [16](#16-licenses-of-dependencies)).                                                                                           |
+
+The brief asked for hooks declared with the full source model, `with`
+parameters, and `require` of declared modules. N4 drops modules and
+`require`. N11 proposes dropping the rest.
 
 ## 20. New open questions
 
 These come from this revision. My suggestion comes first.
 
-1. **N1. Hook writes and collisions.** A `post` hook writing onto another
-   package's file goes through the collision policy, so under `error` it must
-   remove the file first. Or should hooks always overwrite, as code that says
-   what it means? Suggestion: the policy, so a strict target stays strict.
-2. **N2. Default placement.** A main source with no placement is `unpack: /`.
-   A non-archive then fails, asking for `to`. Suggestion: keep this.
-3. **N3. Package order.** Packages apply in the order written, though YAML
-   says a mapping has no order. wiiform already relies on this for `apps`.
-   Suggestion: keep it, and document it. Collisions are the only place order
-   shows.
-4. **N4. One hook per point.** A package has at most one `post` and one
-   `check`. A longer script goes in a module. Suggestion: one; a list can come
-   later without breaking recipes.
-5. **N5. Script-only packages.** A package with only a hook is allowed, for a
-   change that belongs to no package. Suggestion: allow it. It replaces the
-   old target-level hooks for the rare case that needs one.
-6. **N6. Special mode bits.** "Keep all permissions" would keep setuid,
-   setgid and sticky bits from an archive. Suggestion: drop those three. They
-   have no use on a card and are a risk on a `posix` tree.
-7. **N7. TLS crypto.** rustls uses `aws-lc-rs` by default, which needs a C
-   toolchain (and CMake on some hosts) and has a long combined license.
-   `ring` is simpler to build (Apache-2.0 AND ISC). Suggestion: `ring`, if
-   reqwest 0.13 allows choosing it.
-8. **N8. MPL-2.0.** It is weak copyleft, per file: changes to an MPL file must
-   be shared, but kitbash's own code stays 0BSD. No current dependency needs
-   it. Suggestion: refuse it unless a crate we cannot replace needs it.
-9. **N9. A name.** Free on crates.io today: `cardsmith`, `cardwright`,
-   `treewright`, `dirsmith`, `cardforge`, `outfitter`, `flashkit`, `sdkit`,
-   `cargohold`. Taken: `loadout`, `cairn`, `tessera`, `trove`, `kitout`,
-   `packrat`. Suggestion: `cardwright` ("a maker of cards", like a wheelwright).
-   It is generic enough for any tree.
-10. **N10. Times.** The answer to Q4 was read as "one timestamp for the whole
-    build, the time it was built". Without `SOURCE_DATE_EPOCH` or a lock, two
-    builds then differ in their times only. The determinism test sets the
-    variable. Is that the intent?
+1. **N11. What a hook script can be.** With hooks discouraged, a hook is
+   either Luau text in the recipe or a local `path` beside it. No `url` or
+   GitHub scripts, and no `with` parameters: a hook says everything it does
+   where it is written. A `path` keeps a long script out of the YAML and lets
+   an editor check it. Suggestion: text or `path` only.
+2. **N12. `PARMENTIER_CACHE`.** The environment variable follows the "files
+   and environment say parmentier" rule. `PARM_CACHE` is shorter to type, and
+   an environment variable is never read next to "param". Suggestion:
+   `PARMENTIER_CACHE`, for one rule with no exception.
