@@ -62,15 +62,16 @@ A recipe is one YAML document. YAML anchors are allowed, and are the way to
 share a source between targets. Merge keys (`<<`), custom tags and multiple
 documents are not, as in wiiform's `yaml.rs`.
 
-The recipe, each target and each package also take keys of your own, which
-start with `x-`. parmentier ignores them. They hold notes, such as the
-firmware a card was made for, and anchors to share:
+The recipe's top level also takes keys of your own, which start with `x-`.
+parmentier ignores them. They hold notes, such as the firmware a card is made
+for, and anchors to share. Targets and packages take no `x-` keys:
 
 ```yaml
 x-firmware: { version: 19.0.1 }
+x-sources:
+  hekate: &hekate { repo: CTCaer/hekate, tag: v6.5.6, asset: "hekate_ctcaer_*.zip" }
 targets:
   sd:
-    x-device: 64 GB card
     profile: fat32
 ```
 
@@ -483,7 +484,7 @@ takes, so a few fields are written twice rather than checked at run time:
 
 ```rust
 pub struct Package {
-    _extensions: Extensions<Main>,                 // x- keys; refuses unknown keys first
+    _keys: KnownKeys<Main>,                        // refuses unknown keys first
     pub main: Implicit<Main>,                      // flattened: the source's keys sit in the package
     pub files: Option<Entries<FilePath, One<Source>>>,
     pub post: Option<Hook>,
@@ -527,9 +528,10 @@ other keys, as a package's source, options and placement do:
   `to` or `unpack`". Unlike an `Option`, an error inside is reported, never
   read as "none".
 - `One<T>` is the same, required: "give a source: one of path, url, …".
-- `Extensions<K>` comes first in a struct. It ignores `x-` keys and refuses
-  any other key not in `K`: "unknown key `unpakc`: your own keys start with
-  x-". Being first, a typo is named before the source or placement is read.
+- `KnownKeys<K>` comes first in a struct, and refuses any key not in `K`:
+  "unknown key `unpakc`". Being first, a typo is named before the source or
+  placement is read. At the recipe's top level, it also lets `x-` keys
+  through.
 
 Other errors are serde's own: "missing field `sha256`", "unknown field
 `member`, expected one of …".
@@ -551,8 +553,8 @@ The JSON Schema (draft 2020-12) is derived from the same types by `schemars`.
 A main source's variants become a `oneOf` with no `additionalProperties` of
 their own; the package's `unevaluatedProperties: false` then refuses any key
 no matched variant took. So a source with a stray key, two sources, or two
-placements match nothing. The recipe, targets and packages allow `x-` keys
-through `patternProperties`.
+placements match nothing. The recipe's top level allows `x-` keys through
+`patternProperties`.
 
 Two rules stay outside the schema, because only the network knows them: a
 `github` asset's need for `sha256`, and a glob matching exactly one asset.
@@ -672,7 +674,7 @@ With `--offline`, every job must already be in the cache:
 | `yaml.rs`              | Ported from `yaml.rs`: the serde-saphyr options and budget.                                                                                                                                            |
 | `recipe/mod.rs`        | New: `Recipe`, `Target`, `Limits`.                                                                                                                                                                     |
 | `recipe/package.rs`    | New: `Package`, `Main`, `Placement`, `Source`. The loose `files` map is modelled on `device/app.rs` (`Content::Files`, `LooseFile`).                                                                   |
-| `recipe/keyed.rs`      | New: `Implicit`, `One` and `Extensions`, for an enum's keys beside other keys, and `x-` keys (see [3.2](#32-from-yaml-to-types)).                                                                       |
+| `recipe/keyed.rs`      | New: `Implicit`, `One` and `KnownKeys`, for an enum's keys beside other keys, and `x-` keys (see [3.2](#32-from-yaml-to-types)).                                                                        |
 | `recipe/source.rs`     | Ported from `source.rs` (the `Source` enum, its `Display`, `base64`) and `github.rs` (`Asset`, `RepoFile`, `Commit`, `plain`, `name_part`).                                                          |
 | `recipe/path.rs`       | Ported from `device/card_path.rs` (`CardPath` becomes `TreePath`). The character rules move to `profile.rs`.                                                                                          |
 | `recipe/op.rs`         | Ported from `device/bundle.rs` (`Placement`), `device/extract.rs` (`Extract`) and `device/app/folder.rs` (`Folder`).                                                                                  |
@@ -1292,7 +1294,7 @@ Answers so far. Any of them can be reopened.
 | M1  | posix on a case-blind disk        | A posix tree whose paths differ only by case cannot be written to a folder that ignores case, such as macOS's default. The build stops with an error naming the path.        |
 | M1  | Fetch errors                      | Sources are fetched four at a time. The error reported is the one the recipe names first.                                                                                    |
 | M1  | Types and flatten                 | Types read the recipe directly, with flattened sources (see [3.2](#32-from-yaml-to-types)). Positions inside a package's own keys are the package's line. Fewer types win.  |
-| M1  | `x-` keys                         | Allowed on the recipe, targets and packages, and ignored.                                                                                                                    |
+| M1  | `x-` keys                         | Allowed at the recipe's top level only, and ignored.                                                                                                                         |
 | M1  | Inline sources                    | `inline` is text, `inline_b64` and `inline_xz` are bytes. None takes `sha256`: the recipe holds the bytes.                                                                  |
 | M1  | `sha256` per source               | Required on `url`, optional on `path`, `github` and `github_file`, refused on inline sources.                                                                                 |
 | M1  | Versioning                        | Stays 1. serde-versioning deferred (see [18.4](#184-format-versions)).                                                                                                      |

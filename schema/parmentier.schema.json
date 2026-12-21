@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Recipe",
-  "description": "A recipe: the trees to build.",
+  "description": "A recipe: the trees to build. Keys of your own, which parmentier ignores,\nstart with `x-`: notes, such as the firmware a card is made for, and YAML\nanchors to share.",
   "type": "object",
   "properties": {
     "limits": {
@@ -621,9 +621,6 @@
         },
         true
       ],
-      "patternProperties": {
-        "^x-": true
-      },
       "unevaluatedProperties": false
     },
     "Placement": {
@@ -1033,14 +1030,11 @@
           "$ref": "#/$defs/Profile"
         }
       },
-      "patternProperties": {
-        "^x-": true
-      },
+      "additionalProperties": false,
       "required": [
         "profile",
         "packages"
-      ],
-      "unevaluatedProperties": false
+      ]
     },
     "Version": {
       "description": "The recipe format's version: 1.",

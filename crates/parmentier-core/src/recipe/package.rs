@@ -8,7 +8,7 @@ use serde::Deserialize;
 use super::{
     Collisions, Entries,
     hook::Hook,
-    keyed::{self, Extensions, Implicit, Known, One, Tagged},
+    keyed::{self, Implicit, Known, KnownKeys, One, Tagged},
     op::{Extract, Folder},
     path::{DirPath, FilePath},
     source::{ArchivePath, Base64, GithubAsset, GithubFile, HttpsUrl, LocalPath, Newline},
@@ -19,7 +19,6 @@ use crate::hash::Sha256;
 /// Packages are placed in the order written.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[schemars(extend(
-    "patternProperties" = {"^x-": true},
     "unevaluatedProperties" = false,
     // It does something: see `does_something`.
     "allOf" = [{"anyOf": [
@@ -30,11 +29,11 @@ use crate::hash::Sha256;
     ]}]
 ))]
 pub struct Package {
-    /// `x-` keys, and the check that every other key is known. First, so a
-    /// typo is named before the source is read.
+    /// Refuses unknown keys. First, so a typo is named before the source is
+    /// read.
     #[serde(flatten)]
     #[schemars(skip)]
-    _extensions: Extensions<Main>,
+    _keys: KnownKeys<Main>,
     /// The main source, its options and its placement.
     #[serde(flatten)]
     pub main: Implicit<Main>,
@@ -155,6 +154,7 @@ impl Tagged for Main {
 
 impl Known for Main {
     const KEYS: &'static [&'static str] = <Self as Tagged>::KEYS;
+    const EXTENSIONS: bool = false;
 }
 
 impl Main {

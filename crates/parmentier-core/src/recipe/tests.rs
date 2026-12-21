@@ -48,7 +48,7 @@ c: {{inline_b64: aGk=, to: /c}}
 d: {{inline_xz: aGk=, member: x, to: /d}}
 e: {{github: {{repo: o/r, tag: v1, asset: 'r-*.zip'}}, folder: {{from: '*/x', to: /e/}}}}
 f: {{github_file: {{repo: o/r, commit: 0123456789abcdef0123456789abcdef01234567, path: a/b, branch: main}}, to: /f}}
-g: {{inline: x, to: /g, x-note: kept out}}
+g: {{inline: x, to: /g}}
 h:
   files:
     /h.ini:
@@ -134,10 +134,7 @@ fn keys_that_belong_to_other_sources_are_refused() {
 #[test]
 fn unknown_keys_are_named_first() {
     let error = message("a:\n  path: a.zip\n  unpakc: /");
-    assert!(
-        error.contains("unknown key `unpakc`: your own keys start with x-"),
-        "{error}"
-    );
+    assert!(error.ends_with("unknown key `unpakc`"), "{error}");
     // Flattened keys are read from a copy, so the error names the
     // package's first line, not the key's.
     assert!(error.contains("line 7"), "{error}");
@@ -148,7 +145,38 @@ fn unknown_keys_are_named_first() {
     )
     .unwrap_err()
     .to_string();
-    assert!(error.contains("unknown key `colisions`"), "{error}");
+    assert!(
+        error.contains("line 5: unknown field `colisions`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn x_keys_are_only_at_the_top() {
+    let recipe = Recipe::parse(
+        "parmentier: 1
+x-firmware: &fw {version: 19.0.1}
+targets: {sd: {profile: posix, packages: {a: {inline: x, to: /a}}}}",
+    );
+    assert!(recipe.is_ok(), "{recipe:?}");
+    let error = Recipe::parse(
+        "parmentier: 1\nfirmware: 19\ntargets: {sd: {profile: posix, packages: {a: {post: x}}}}",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("unknown key `firmware`: your own keys start with x-"),
+        "{error}"
+    );
+    let error = message("a: {inline: x, to: /a, x-note: hi}");
+    assert!(error.ends_with("unknown key `x-note`"), "{error}");
+    let error = Recipe::parse(
+        "parmentier: 1
+targets: {sd: {profile: posix, x-note: hi, packages: {a: {post: x}}}}",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("unknown field `x-note`"), "{error}");
 }
 
 #[test]
@@ -174,8 +202,6 @@ fn names_are_listed_once() {
 #[test]
 fn a_package_must_do_something() {
     let error = message("a: {collisions: error}");
-    assert!(error.contains("does nothing"), "{error}");
-    let error = message("a: {x-note: hi}");
     assert!(error.contains("does nothing"), "{error}");
 }
 

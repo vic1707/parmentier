@@ -20,7 +20,10 @@ use serde::{
 };
 use serde_saphyr::Spanned;
 
-use self::{keyed::Extensions, package::Package};
+use self::{
+    keyed::{Known, KnownKeys},
+    package::Package,
+};
 use crate::{
     error::{Location, Result, recipe as recipe_error},
     profile::Profile,
@@ -254,13 +257,16 @@ impl Default for Limits {
 )]
 pub struct Version(u64);
 
-/// A recipe: the trees to build.
+/// A recipe: the trees to build. Keys of your own, which parmentier ignores,
+/// start with `x-`: notes, such as the firmware a card is made for, and YAML
+/// anchors to share.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[schemars(extend("patternProperties" = {"^x-": true}, "unevaluatedProperties" = false))]
 pub struct Recipe {
+    /// `x-` keys, and the check that every other key is known.
     #[serde(flatten)]
     #[schemars(skip)]
-    _extensions: Extensions,
+    _keys: KnownKeys<Recipe>,
     /// The recipe format's version: 1.
     #[allow(dead_code)] // Checked while reading.
     parmentier: Version,
@@ -273,11 +279,8 @@ pub struct Recipe {
 
 /// A tree to build.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-#[schemars(extend("patternProperties" = {"^x-": true}, "unevaluatedProperties" = false))]
+#[serde(deny_unknown_fields)]
 pub struct Target {
-    #[serde(flatten)]
-    #[schemars(skip)]
-    _extensions: Extensions,
     /// The filesystem the tree is for: its path rules and size limits.
     pub profile: Profile,
     /// What happens when two packages place the same path. Default: overwrite.
@@ -285,6 +288,11 @@ pub struct Target {
     pub collisions: Collisions,
     /// The packages, by name, placed in the order written.
     pub packages: Entries<Name, Package>,
+}
+
+impl Known for Recipe {
+    const KEYS: &'static [&'static str] = &[];
+    const EXTENSIONS: bool = true;
 }
 
 impl Recipe {

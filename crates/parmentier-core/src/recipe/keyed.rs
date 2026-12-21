@@ -28,13 +28,12 @@ pub trait Tagged: DeserializeOwned {
     const KEYS: &'static [&'static str];
 }
 
-/// The keys flattened beside an [`Extensions`] that are not `x-` keys.
+/// The keys a [`KnownKeys`] lets through.
 pub trait Known {
+    /// The keys of the struct's other flattened fields.
     const KEYS: &'static [&'static str];
-}
-
-impl Known for () {
-    const KEYS: &'static [&'static str] = &[];
+    /// Whether `x-` keys are allowed, and ignored.
+    const EXTENSIONS: bool;
 }
 
 /// One of `T`'s variants, or none when none of its keys is given. Unlike an
@@ -116,23 +115,23 @@ impl<'de, T: Tagged> Visitor<'de> for ImplicitVisitor<T> {
     }
 }
 
-/// `x-` keys, which parmentier ignores, so a recipe can carry notes and YAML
-/// anchors. Flattened first, it also refuses every other key not in `K`, so
-/// a typo is named before anything else is read. Its schema is the
-/// `patternProperties` of the struct around it.
+/// Refuses every key of the mapping that is not in `K`, and not an `x-` key
+/// when `K` allows those. Flattened first in a struct, it names a typo before
+/// any other flattened field is read. Its schema is the struct's
+/// `unevaluatedProperties`.
 #[derive(Clone, Debug, Default)]
-pub struct Extensions<K = ()>(PhantomData<K>);
+pub struct KnownKeys<K>(PhantomData<K>);
 
-impl<'de, K: Known> Deserialize<'de> for Extensions<K> {
+impl<'de, K: Known> Deserialize<'de> for KnownKeys<K> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(ExtensionsVisitor(PhantomData))
+        deserializer.deserialize_map(KnownKeysVisitor(PhantomData))
     }
 }
 
-struct ExtensionsVisitor<K>(PhantomData<K>);
+struct KnownKeysVisitor<K>(PhantomData<K>);
 
-impl<'de, K: Known> Visitor<'de> for ExtensionsVisitor<K> {
-    type Value = Extensions<K>;
+impl<'de, K: Known> Visitor<'de> for KnownKeysVisitor<K> {
+    type Value = KnownKeys<K>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("a mapping")
@@ -141,13 +140,17 @@ impl<'de, K: Known> Visitor<'de> for ExtensionsVisitor<K> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         while let Some(key) = map.next_key::<String>()? {
             map.next_value::<IgnoredAny>()?;
-            if !key.starts_with("x-") && !K::KEYS.contains(&key.as_str()) {
-                return Err(de::Error::custom(format!(
-                    "unknown key `{key}`: your own keys start with x-"
-                )));
+            if K::KEYS.contains(&key.as_str()) || (K::EXTENSIONS && key.starts_with("x-")) {
+                continue;
             }
+            let hint = if K::EXTENSIONS {
+                ": your own keys start with x-"
+            } else {
+                ""
+            };
+            return Err(de::Error::custom(format!("unknown key `{key}`{hint}")));
         }
-        Ok(Extensions(PhantomData))
+        Ok(KnownKeys(PhantomData))
     }
 }
 
