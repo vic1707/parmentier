@@ -330,7 +330,7 @@ post: |
 transform: { path: hooks/patch.luau }
 ```
 
-Hooks are a last resort, kept small on purpose (N11). There are no shared
+Hooks are a last resort, kept small on purpose (N4, N11). There are no shared
 modules, no `require`, no parameters, and no remote scripts. A hook is one
 script, read whole, and what it does is visible from the recipe. A package
 has at most one hook of each kind.
@@ -1219,23 +1219,15 @@ Answers so far. Any of them can be reopened.
 | N8  | MPL-2.0                           | Refused. If a crate that cannot be replaced needs it, stop and ask.                                                                                                          |
 | N9  | Name                              | `parmentier` (see 10).                                                                                                                                                       |
 | N10 | Times                             | As 4. Equality of two builds means the same paths, bytes and modes.                                                                                                          |
+| N11 | Hook scripts                      | Luau text in the recipe, or a local `path` for editor checks. No remote scripts, no `with`.                                                                                 |
+| N12 | Cache variable                    | `PARMENTIER_CACHE`. `parm` is only the command's name.                                                                                                                       |
 | —   | Recipe shape (review comment)     | A map of named packages per target, each owning its hooks. No list of entries, no target-level hooks.                                                                        |
 | —   | Licenses (review comment)         | Permissive only, checked by `cargo deny` (see [16](#16-licenses-of-dependencies)).                                                                                           |
 
 The brief asked for hooks declared with the full source model, `with`
 parameters, and `require` of declared modules. N4 drops modules and
-`require`. N11 proposes dropping the rest.
+`require`. N11 drops the rest.
 
-## 20. New open questions
+## 20. Open questions
 
-These come from this revision. My suggestion comes first.
-
-1. **N11. What a hook script can be.** With hooks discouraged, a hook is
-   either Luau text in the recipe or a local `path` beside it. No `url` or
-   GitHub scripts, and no `with` parameters: a hook says everything it does
-   where it is written. A `path` keeps a long script out of the YAML and lets
-   an editor check it. Suggestion: text or `path` only.
-2. **N12. `PARMENTIER_CACHE`.** The environment variable follows the "files
-   and environment say parmentier" rule. `PARM_CACHE` is shorter to type, and
-   an environment variable is never read next to "param". Suggestion:
-   `PARMENTIER_CACHE`, for one rule with no exception.
+None left for M1. New questions are added here as they come up.
