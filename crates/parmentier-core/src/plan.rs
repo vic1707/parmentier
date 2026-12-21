@@ -98,7 +98,12 @@ impl std::fmt::Display for Op {
                 write!(formatter, "extract {}", pairs.join(", "))
             }
             Self::Folder(folder) => {
-                write!(formatter, "folder {} → {}", folder.from.as_str(), folder.to.path())
+                write!(
+                    formatter,
+                    "folder {} → {}",
+                    folder.from.as_str(),
+                    folder.to.path()
+                )
             }
         }
     }
@@ -148,7 +153,12 @@ pub fn plan(recipe: &Recipe, base: &Path, only: Option<&str>) -> Result<Plan> {
         let mut packages = Vec::new();
         for package in &target.packages {
             let package_at = package.pos.on(&at).package(&package.name);
-            packages.push(planner.package(package, target.profile, target.collisions, &package_at)?);
+            packages.push(planner.package(
+                package,
+                target.profile,
+                target.collisions,
+                &package_at,
+            )?);
         }
         planned.push(TargetPlan {
             name: target.name.clone(),
@@ -180,14 +190,13 @@ impl Planner<'_> {
         collisions: Collisions,
         at: &Location,
     ) -> Result<PackagePlan> {
-        let has_transform = package
-            .main
-            .as_ref()
-            .is_some_and(|main| match &main.kind {
-                MainKind::Archive { transform, .. } => transform.is_some(),
-                MainKind::File { file, .. } => file.transform().is_some(),
-            })
-            || package.files.iter().any(|entry| entry.file.transform().is_some());
+        let has_transform = package.main.as_ref().is_some_and(|main| match &main.kind {
+            MainKind::Archive { transform, .. } => transform.is_some(),
+            MainKind::File { file, .. } => file.transform().is_some(),
+        }) || package
+            .files
+            .iter()
+            .any(|entry| entry.file.transform().is_some());
         if package.post.is_some() || package.check.is_some() || has_transform {
             return Err(recipe(
                 "hooks arrive in M2: this parmentier cannot run `post`, `check` or `transform` yet",
@@ -314,7 +323,10 @@ mod tests {
     use super::*;
 
     fn recipe(packages: &str) -> Recipe {
-        let indented: String = packages.lines().map(|line| format!("      {line}\n")).collect();
+        let indented: String = packages
+            .lines()
+            .map(|line| format!("      {line}\n"))
+            .collect();
         Recipe::parse(&format!(
             "parmentier: 1\ntargets:\n  sd:\n    profile: fat32\n    packages:\n{indented}"
         ))
@@ -343,7 +355,10 @@ mod tests {
         let error = plan(&recipe, Path::new("/nonexistent"), None)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("cannot read /nonexistent/missing.zip"), "{error}");
+        assert!(
+            error.contains("cannot read /nonexistent/missing.zip"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -357,6 +372,12 @@ mod tests {
     fn plans_one_target_when_asked() {
         let recipe = recipe("a: {inline: aGk=, to: /a}");
         assert!(plan(&recipe, Path::new("."), Some("usb")).is_err());
-        assert_eq!(plan(&recipe, Path::new("."), Some("sd")).unwrap().targets.len(), 1);
+        assert_eq!(
+            plan(&recipe, Path::new("."), Some("sd"))
+                .unwrap()
+                .targets
+                .len(),
+            1
+        );
     }
 }

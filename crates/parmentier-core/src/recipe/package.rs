@@ -305,7 +305,10 @@ fn file(given: Given, extras: SourceExtras, sha256: Option<Sha256>, at: &Locatio
             }
             Ok(File::Text {
                 text,
-                newline: extras.newline.map(|(newline, _)| newline).unwrap_or_default(),
+                newline: extras
+                    .newline
+                    .map(|(newline, _)| newline)
+                    .unwrap_or_default(),
                 sha256,
                 transform: extras.transform,
             })
@@ -313,7 +316,7 @@ fn file(given: Given, extras: SourceExtras, sha256: Option<Sha256>, at: &Locatio
         Given::Source(source, _) => {
             if let Some((_, newline_at)) = extras.newline {
                 return Err(
-                    recipe("`newline` only applies to a `text` source").at(&newline_at.on(at)),
+                    recipe("`newline` only applies to a `text` source").at(&newline_at.on(at))
                 );
             }
             Ok(File::Source {
@@ -471,12 +474,7 @@ fn main(
     let is_text = matches!(given, Given::Text(..));
     let member_at = extras.member.as_ref().map(|(_, at)| *at);
     let kind = match (placement_key, placement) {
-        (
-            "to",
-            RawPlacement {
-                to: Some(to), ..
-            },
-        ) => MainKind::File {
+        ("to", RawPlacement { to: Some(to), .. }) => MainKind::File {
             file: file(given, extras, sha256, at)?,
             to: to.value,
         },
@@ -495,7 +493,7 @@ fn main(
             }
             if let Some((_, newline_at)) = extras.newline {
                 return Err(
-                    recipe("`newline` only applies to a `text` source").at(&newline_at.on(at)),
+                    recipe("`newline` only applies to a `text` source").at(&newline_at.on(at))
                 );
             }
             let Given::Source(source, _) = given else {

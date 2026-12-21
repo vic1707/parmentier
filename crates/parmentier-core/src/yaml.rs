@@ -48,7 +48,10 @@ fn message(error: &serde_saphyr::Error) -> String {
     }
     match text.strip_prefix("duplicate mapping key: ") {
         Some(rest) => {
-            let key = rest.split(", set DuplicateKeyPolicy").next().unwrap_or(rest);
+            let key = rest
+                .split(", set DuplicateKeyPolicy")
+                .next()
+                .unwrap_or(rest);
             format!("{key} is listed twice")
         }
         None => text,

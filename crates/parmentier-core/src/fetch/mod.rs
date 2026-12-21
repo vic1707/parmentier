@@ -60,8 +60,7 @@ pub fn fetch(
     let mut jobs: Vec<(&JobKey, &FetchJob)> = plan.jobs.iter().collect();
     jobs.sort_by_key(|(_, job)| job.order);
     let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<Result<Blob>>>> =
-        Mutex::new(jobs.iter().map(|_| None).collect());
+    let results: Mutex<Vec<Option<Result<Blob>>>> = Mutex::new(jobs.iter().map(|_| None).collect());
     let offline = matches!(network, Network::Offline);
     std::thread::scope(|scope| {
         for _ in 0..WORKERS.min(jobs.len()) {
@@ -154,7 +153,9 @@ impl Fetcher<'_> {
                 pending
                     .fill(&mut reader, self.limits.archive_member.0)
                     .map_err(|error| {
-                        crate::error::recipe(format!("cannot decompress the inline_xz file: {error}"))
+                        crate::error::recipe(format!(
+                            "cannot decompress the inline_xz file: {error}"
+                        ))
                     })?;
                 self.cache.store(pending, *sha256)
             }
@@ -171,9 +172,9 @@ impl Fetcher<'_> {
                 }
                 let http = self.online(&match sha256 {
                     Some(_) => format!("the {asset} asset is not in the cache"),
-                    None => format!(
-                        "the {asset} asset needs a sha256 in the recipe to build offline"
-                    ),
+                    None => {
+                        format!("the {asset} asset needs a sha256 in the recipe to build offline")
+                    }
                 })?;
                 let release = github::find_asset(http, asset).map_err(ErrorKind::Github)?;
                 let expected = match (*sha256, release.sha256) {
@@ -219,9 +220,7 @@ impl Fetcher<'_> {
                 let blob = self.cache.store(pending, *sha256)?;
                 if let Blob::File { sha256, .. } = &blob {
                     // A failure to record only costs a download next time.
-                    let _ = self
-                        .cache
-                        .set_record(&github::checked_record(file), sha256);
+                    let _ = self.cache.set_record(&github::checked_record(file), sha256);
                 }
                 Ok(blob)
             }

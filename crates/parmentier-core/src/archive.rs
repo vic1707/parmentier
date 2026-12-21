@@ -189,7 +189,8 @@ fn permissions(mode: u32) -> u32 {
 }
 
 fn zip_list(path: &Path, limits: &Limits) -> Result<Listing, Failure> {
-    let file = File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let file =
+        File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|_| NOT_AN_ARCHIVE)?;
     let mut names = Names::new(limits);
     let mut listing = Listing::default();
@@ -209,7 +210,10 @@ fn zip_list(path: &Path, limits: &Limits) -> Result<Listing, Failure> {
             return Err(format!("the archive's {name} is encrypted"));
         }
         let folder = entry.is_dir();
-        if !folder && (!entry.is_file() || unix.is_some_and(|mode| mode & TYPE_MASK != 0 && mode & TYPE_MASK != REGULAR)) {
+        if !folder
+            && (!entry.is_file()
+                || unix.is_some_and(|mode| mode & TYPE_MASK != 0 && mode & TYPE_MASK != REGULAR))
+        {
             return Err(format!("the archive's {name} is not a regular file"));
         }
         let size = entry.size();
@@ -250,7 +254,12 @@ struct RarFile {
 
 /// A RAR archive is unpacked into the cache: its files may depend on each
 /// other (a "solid" archive), so one cannot be read on its own.
-fn rar_list(path: &Path, sha256: Sha256, cache: &Cache, limits: &Limits) -> Result<Listing, Failure> {
+fn rar_list(
+    path: &Path,
+    sha256: Sha256,
+    cache: &Cache,
+    limits: &Limits,
+) -> Result<Listing, Failure> {
     let record_path = PathBuf::from("rar").join(format!("{}.json", sha256.hex()));
     if let Some(listing) = cache
         .record::<RarRecord>(&record_path)
@@ -297,7 +306,9 @@ fn rar_list(path: &Path, sha256: Sha256, cache: &Cache, limits: &Limits) -> Resu
         folders: listing.folders.iter().map(ToString::to_string).collect(),
     };
     for (path, (pending, mode)) in unpacked {
-        let blob = cache.store(pending, None).map_err(|error| error.to_string())?;
+        let blob = cache
+            .store(pending, None)
+            .map_err(|error| error.to_string())?;
         if let Blob::File { sha256, .. } = &blob {
             record.files.push(RarFile {
                 path: path.to_string(),

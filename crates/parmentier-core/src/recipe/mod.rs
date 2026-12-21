@@ -228,7 +228,11 @@ impl ByteSize {
             "MiB" => 20,
             "GiB" => 30,
             "TiB" => 40,
-            _ => return Err(format!("{text:?} is not a size: use B, KiB, MiB, GiB or TiB")),
+            _ => {
+                return Err(format!(
+                    "{text:?} is not a size: use B, KiB, MiB, GiB or TiB"
+                ));
+            }
         };
         let number: u64 = number
             .parse()
@@ -373,11 +377,11 @@ impl Recipe {
             let mut packages = Vec::new();
             for package in target.value.packages.0 {
                 let package_at = package.pos.on(&at).package(&package.key);
-                packages.push(package.value.into_package(
-                    package.key,
-                    package.pos,
-                    &package_at,
-                )?);
+                packages.push(
+                    package
+                        .value
+                        .into_package(package.key, package.pos, &package_at)?,
+                );
             }
             targets.push(Target {
                 name: target.key,

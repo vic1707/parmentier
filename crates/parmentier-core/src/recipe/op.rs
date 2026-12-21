@@ -41,9 +41,7 @@ impl TryFrom<BTreeMap<String, DirPath>> for Extract {
         }
         let pairs = pairs.into_iter().map(|(glob, folder)| {
             if glob.starts_with('/') {
-                return Err(format!(
-                    "{glob:?}: an archive's paths have no leading /"
-                ));
+                return Err(format!("{glob:?}: an archive's paths have no leading /"));
             }
             let matcher = compile(&glob)?;
             let parts: Vec<&str> = glob.split('/').collect();
@@ -206,13 +204,21 @@ mod tests {
     fn extract(pairs: &[(&str, &str)]) -> Extract {
         let map: BTreeMap<String, DirPath> = pairs
             .iter()
-            .map(|(glob, dir)| ((*glob).to_owned(), DirPath::try_from((*dir).to_owned()).unwrap()))
+            .map(|(glob, dir)| {
+                (
+                    (*glob).to_owned(),
+                    DirPath::try_from((*dir).to_owned()).unwrap(),
+                )
+            })
             .collect();
         Extract::try_from(map).unwrap()
     }
 
     fn placed(extract: &Extract, name: &str) -> Option<String> {
-        match extract.place(&TreePath::parse_member(name).unwrap()).unwrap() {
+        match extract
+            .place(&TreePath::parse_member(name).unwrap())
+            .unwrap()
+        {
             Extracted::Skipped => None,
             Extracted::Placed { path, .. } => Some(path.to_string()),
         }

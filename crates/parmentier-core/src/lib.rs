@@ -25,6 +25,11 @@ use std::{collections::BTreeMap, path::Path};
 
 use serde_json::json;
 
+use self::{
+    blob::{Blob, Readers},
+    plan::JobKey,
+    recipe::Name,
+};
 pub use self::{
     cache::Cache,
     error::{Error, ErrorKind, Location, Result},
@@ -35,11 +40,6 @@ pub use self::{
     hash::Sha256,
     plan::Plan,
     recipe::Recipe,
-};
-use self::{
-    blob::{Blob, Readers},
-    plan::JobKey,
-    recipe::Name,
 };
 
 /// Hears what a build does. The library never prints.
@@ -95,7 +95,9 @@ pub fn build(recipe: &Recipe, output: &Path, options: &Options<'_>) -> Result<Re
         tree.validate()
             .map_err(|reason| Error::from(ErrorKind::Profile(reason)).at(&at))?;
         for notice in tree.notices() {
-            options.observer.notice(&format!("{}: {notice}", target.name));
+            options
+                .observer
+                .notice(&format!("{}: {notice}", target.name));
         }
         trees.push((target.name.clone(), tree));
     }

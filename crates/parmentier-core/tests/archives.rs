@@ -27,7 +27,13 @@ fn add(builder: &mut Builder, name: &str, bytes: &[u8], mode: Option<u32>) {
 
 #[test]
 fn zip_slip_is_refused() {
-    for name in ["../evil", "a/../../evil", "/etc/evil", "C:/evil", "a\\..\\..\\evil"] {
+    for name in [
+        "../evil",
+        "a/../../evil",
+        "/etc/evil",
+        "C:/evil",
+        "a\\..\\..\\evil",
+    ] {
         let work = Workspace::new();
         work.file("a.zip", &zip(&[("ok", b"1"), (name, b"x")]));
         let error = work.fails("posix", "a: {path: a.zip, unpack: /}");
@@ -64,7 +70,11 @@ fn rename_in_rar(mut bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
         if flags & 1 != 0 {
             vint(&bytes, &mut field);
         }
-        let data = if flags & 2 != 0 { vint(&bytes, &mut field) } else { 0 };
+        let data = if flags & 2 != 0 {
+            vint(&bytes, &mut field)
+        } else {
+            0
+        };
         if let Some(found) = bytes[header.clone()]
             .windows(from.len())
             .position(|window| window == from)
@@ -85,7 +95,11 @@ fn crc32(bytes: &[u8]) -> u32 {
     for byte in bytes {
         crc ^= u32::from(*byte);
         for _ in 0..8 {
-            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -109,14 +123,19 @@ fn rar_traversal_is_refused() {
 fn zip_symlinks_are_refused() {
     let work = Workspace::new();
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-    writer.start_file("ok", SimpleFileOptions::default()).unwrap();
+    writer
+        .start_file("ok", SimpleFileOptions::default())
+        .unwrap();
     writer.write_all(b"1").unwrap();
     writer
         .add_symlink("link", "/etc/passwd", SimpleFileOptions::default())
         .unwrap();
     work.file("a.zip", &writer.finish().unwrap().into_inner());
     let error = work.fails("posix", "a: {path: a.zip, unpack: /}");
-    assert!(error.contains("link is a link, which is refused"), "{error}");
+    assert!(
+        error.contains("link is a link, which is refused"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -131,7 +150,10 @@ fn rar_symlinks_are_refused() {
         }),
     );
     let error = work.fails("posix", "a: {path: a.rar, unpack: /}");
-    assert!(error.contains("link is a link, which is refused"), "{error}");
+    assert!(
+        error.contains("link is a link, which is refused"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -155,17 +177,26 @@ fn archive_limits_are_kept() {
     let work = Workspace::new();
     work.file("a.zip", &zip(&[("big", &[0; 100]), ("small", b"1")]));
     let error = work
-        .build_limited("limits: {archive_member: 99}", "a: {path: a.zip, unpack: /}")
+        .build_limited(
+            "limits: {archive_member: 99}",
+            "a: {path: a.zip, unpack: /}",
+        )
         .unwrap_err()
         .to_string();
     assert!(error.contains("limits.archive_member"), "{error}");
     let error = work
-        .build_limited("limits: {archive_total: 100}", "a: {path: a.zip, unpack: /}")
+        .build_limited(
+            "limits: {archive_total: 100}",
+            "a: {path: a.zip, unpack: /}",
+        )
         .unwrap_err()
         .to_string();
     assert!(error.contains("limits.archive_total"), "{error}");
-    work.build_limited("limits: {archive_total: 101}", "a: {path: a.zip, unpack: /}")
-        .unwrap();
+    work.build_limited(
+        "limits: {archive_total: 101}",
+        "a: {path: a.zip, unpack: /}",
+    )
+    .unwrap();
 }
 
 #[test]
@@ -173,7 +204,10 @@ fn rar_limits_are_kept() {
     let work = Workspace::new();
     work.file("a.rar", &rar(|b| add(b, "big", &[0; 100], None)));
     let error = work
-        .build_limited("limits: {archive_member: 50}", "a: {path: a.rar, unpack: /}")
+        .build_limited(
+            "limits: {archive_member: 50}",
+            "a: {path: a.rar, unpack: /}",
+        )
         .unwrap_err()
         .to_string();
     assert!(error.contains("limits.archive_member"), "{error}");
@@ -243,7 +277,8 @@ fn rar_archives_unpack_with_modes_and_folders() {
     work.file(
         "a.rar",
         &rar(|b| {
-            b.add_directory(b"empty".to_vec(), None, Some(0o755)).unwrap();
+            b.add_directory(b"empty".to_vec(), None, Some(0o755))
+                .unwrap();
             add(b, "bin/run", b"#!/bin/sh\n", Some(0o100_755));
             add(b, "dos\\file.txt", b"dos", None);
         }),
@@ -300,7 +335,14 @@ fn extract_places_what_its_globs_match() {
     let paths: Vec<&str> = tree.keys().map(String::as_str).collect();
     assert_eq!(
         paths,
-        ["data", "data/empty", "data/x", "data/x/y", "payloads", "payloads/boot.bin"]
+        [
+            "data",
+            "data/empty",
+            "data/x",
+            "data/x/y",
+            "payloads",
+            "payloads/boot.bin"
+        ]
     );
 }
 
@@ -316,7 +358,10 @@ fn extract_refuses_a_glob_that_matches_nothing() {
 fn extract_refuses_two_globs_on_one_file() {
     let work = Workspace::new();
     work.file("a.zip", &zip(&[("a/b", b"1")]));
-    let error = work.fails("posix", "a: {path: a.zip, extract: {'a/**': /x/, '**/b': /y/}}");
+    let error = work.fails(
+        "posix",
+        "a: {path: a.zip, extract: {'a/**': /x/, '**/b': /y/}}",
+    );
     assert!(error.contains("matches both"), "{error}");
 }
 
@@ -331,10 +376,16 @@ fn folder_takes_one_folder() {
             ("release/README", b"readme"),
         ]),
     );
-    work.build("posix", "a: {path: a.zip, folder: {from: '*/apps/tool', to: /apps/tool/}}")
-        .unwrap();
+    work.build(
+        "posix",
+        "a: {path: a.zip, folder: {from: '*/apps/tool', to: /apps/tool/}}",
+    )
+    .unwrap();
     let paths: Vec<String> = snapshot(&work.out()).into_keys().collect();
-    assert_eq!(paths, ["apps", "apps/tool", "apps/tool/boot.dol", "apps/tool/data"]);
+    assert_eq!(
+        paths,
+        ["apps", "apps/tool", "apps/tool/boot.dol", "apps/tool/data"]
+    );
     std::fs::remove_dir_all(work.out()).unwrap();
     let error = work.fails("posix", "a: {path: a.zip, folder: {from: '**', to: /x/}}");
     assert!(error.contains("matches several folders"), "{error}");
@@ -357,8 +408,11 @@ fn collisions_follow_the_policy() {
     assert_eq!(notices, ["t: b replaces a's /f"]);
 
     let work = Workspace::new();
-    work.build("posix", "a: {inline: MQ==, to: /f}\nb: {inline: Mg==, to: /f, collisions: keep_first}")
-        .unwrap();
+    work.build(
+        "posix",
+        "a: {inline: MQ==, to: /f}\nb: {inline: Mg==, to: /f, collisions: keep_first}",
+    )
+    .unwrap();
     assert_eq!(files(&work.out())["f"], b"1");
 
     let work = Workspace::new();
@@ -379,7 +433,8 @@ fn collisions_follow_the_policy() {
 #[test]
 fn case_matters_on_posix_only() {
     let work = Workspace::new();
-    let packages = "a: {inline: MQ==, to: /Boot.ini}\nb: {inline: Mg==, to: /boot.INI, collisions: error}";
+    let packages =
+        "a: {inline: MQ==, to: /Boot.ini}\nb: {inline: Mg==, to: /boot.INI, collisions: error}";
     match work.build("posix", packages) {
         Ok(_) => assert_eq!(files(&work.out()).len(), 2),
         // The folder the test runs in may ignore case, as macOS's usually does.
@@ -404,7 +459,10 @@ fn one_package_never_places_a_path_twice() {
 #[test]
 fn a_path_is_a_file_or_a_folder() {
     let work = Workspace::new();
-    let error = work.fails("posix", "a: {inline: MQ==, to: /x}\nb: {inline: Mg==, to: /x/y}");
+    let error = work.fails(
+        "posix",
+        "a: {inline: MQ==, to: /x}\nb: {inline: Mg==, to: /x/y}",
+    );
     assert!(error.contains("needs /x to be a folder"), "{error}");
 }
 

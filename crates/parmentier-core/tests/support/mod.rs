@@ -96,7 +96,10 @@ impl Workspace {
         packages: &str,
         network: &Network<'_>,
     ) -> parmentier_core::Result<Report> {
-        let indented: String = packages.lines().map(|line| format!("      {line}\n")).collect();
+        let indented: String = packages
+            .lines()
+            .map(|line| format!("      {line}\n"))
+            .collect();
         let text = format!(
             "parmentier: 1\n{limits}\ntargets:\n  t:\n    profile: {profile}\n    packages:\n{indented}"
         );
@@ -140,7 +143,11 @@ pub fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
         for entry in fs::read_dir(&folder).unwrap() {
             let path = entry.unwrap().path();
             let metadata = fs::symlink_metadata(&path).unwrap();
-            let relative = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             let mode = metadata.permissions().mode() & 0o7777;
             if metadata.is_dir() {
                 pending.push(path);

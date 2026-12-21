@@ -136,7 +136,10 @@ impl Cache {
     /// Stores `bytes`.
     pub fn store_bytes(&self, bytes: &[u8], expected: Option<Sha256>) -> Result<Blob> {
         let sha256 = Sha256::of(bytes);
-        if let Some(blob) = self.blob(sha256).filter(|_| expected.is_none_or(|e| e == sha256)) {
+        if let Some(blob) = self
+            .blob(sha256)
+            .filter(|_| expected.is_none_or(|e| e == sha256))
+        {
             return Ok(blob);
         }
         let mut pending = self.pending()?;
@@ -157,11 +160,13 @@ impl Cache {
         let path = self.root.join(relative);
         let folder = path.parent().unwrap_or(&self.root);
         fs::create_dir_all(folder).map_err(|error| write(folder, error))?;
-        let bytes = serde_json::to_vec(value)
-            .map_err(|error| write(&path, io::Error::other(error)))?;
+        let bytes =
+            serde_json::to_vec(value).map_err(|error| write(&path, io::Error::other(error)))?;
         let mut file = NamedTempFile::new_in(folder).map_err(|error| write(folder, error))?;
-        file.write_all(&bytes).map_err(|error| write(&path, error))?;
-        file.persist(&path).map_err(|error| write(&path, error.error))?;
+        file.write_all(&bytes)
+            .map_err(|error| write(&path, error))?;
+        file.persist(&path)
+            .map_err(|error| write(&path, error.error))?;
         Ok(())
     }
 
@@ -199,7 +204,10 @@ impl Cache {
     pub fn verify(&self) -> Result<Verified> {
         let mut verified = Verified::default();
         for path in self.blobs()? {
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
             let named: Option<Sha256> = name.parse().ok();
             let mut file = File::open(&path).map_err(|error| read(&path, error))?;
             let mut hashed = Hashed::new(io::sink());
@@ -236,7 +244,9 @@ fn entries(folder: &Path, keep: fn(&fs::FileType) -> bool) -> Result<Vec<PathBuf
     let mut paths = Vec::new();
     for entry in listing {
         let entry = entry.map_err(|error| read(folder, error))?;
-        let kind = entry.file_type().map_err(|error| read(entry.path(), error))?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| read(entry.path(), error))?;
         if keep(&kind) {
             paths.push(entry.path());
         }
@@ -273,7 +283,9 @@ impl Pending {
     pub(crate) fn fill(&mut self, reader: &mut dyn Read, limit: u64) -> io::Result<u64> {
         let copied = io::copy(&mut reader.take(limit.saturating_add(1)), self)?;
         if copied > limit {
-            return Err(io::Error::other(format!("larger than the {limit}-byte limit")));
+            return Err(io::Error::other(format!(
+                "larger than the {limit}-byte limit"
+            )));
         }
         Ok(copied)
     }
@@ -313,7 +325,17 @@ mod tests {
         let cache = Cache::temporary().unwrap();
         cache.store_bytes(b"old", None).unwrap();
         assert_eq!(cache.gc(Duration::from_secs(3600)).unwrap().blobs, 0);
-        drop(cache.pending().unwrap().file.finish().0.into_inner().unwrap().keep());
+        drop(
+            cache
+                .pending()
+                .unwrap()
+                .file
+                .finish()
+                .0
+                .into_inner()
+                .unwrap()
+                .keep(),
+        );
         let collected = cache.gc(Duration::ZERO).unwrap();
         assert_eq!(collected.blobs, 1);
         assert_eq!(collected.partial, 1);

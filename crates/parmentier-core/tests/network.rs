@@ -47,7 +47,8 @@ fn downloads_once_then_builds_offline() {
     assert_eq!(files(&work.out())["f.bin"], b"payload");
     std::fs::remove_dir_all(work.out()).unwrap();
     work.build("posix", &package).unwrap();
-    work.build_online(&package, &server.transport()).unwrap_err();
+    work.build_online(&package, &server.transport())
+        .unwrap_err();
     std::fs::remove_dir_all(work.out()).unwrap();
     work.build_online(&package, &server.transport()).unwrap();
     assert_eq!(server.requests().len(), 1, "the cache serves later builds");
@@ -74,7 +75,11 @@ fn follows_five_redirects_and_no_more() {
     let server = Server::start();
     server.route("/f.bin", Reply::Ok(b"payload".to_vec()));
     for hop in 1..=6 {
-        let next = if hop == 1 { "/f.bin".to_owned() } else { format!("/r{}", hop - 1) };
+        let next = if hop == 1 {
+            "/f.bin".to_owned()
+        } else {
+            format!("/r{}", hop - 1)
+        };
         server.route(&format!("/r{hop}"), Reply::Redirect(next));
     }
     let package = |start: &str| {
@@ -94,7 +99,10 @@ fn follows_five_redirects_and_no_more() {
 #[test]
 fn refuses_a_redirect_away_from_https() {
     let server = Server::start();
-    server.route("/f.bin", Reply::RedirectTo("http://127.0.0.1:1/f.bin".into()));
+    server.route(
+        "/f.bin",
+        Reply::RedirectTo("http://127.0.0.1:1/f.bin".into()),
+    );
     let package = format!(
         "a: {{url: '{}', sha256: {}, to: /f.bin}}",
         server.url("/f.bin"),
@@ -152,8 +160,14 @@ fn release(server: &Server, assets: &[(&str, Option<&[u8]>)]) {
 #[test]
 fn a_release_asset_uses_the_digest_github_states() {
     let server = Server::start();
-    release(&server, &[("r-1.0.bin", Some(b"asset")), ("notes.txt", None)]);
-    server.route("/dl/o/r/releases/download/v1/r-1.0.bin", Reply::Ok(b"asset".to_vec()));
+    release(
+        &server,
+        &[("r-1.0.bin", Some(b"asset")), ("notes.txt", None)],
+    );
+    server.route(
+        "/dl/o/r/releases/download/v1/r-1.0.bin",
+        Reply::Ok(b"asset".to_vec()),
+    );
     let work = Workspace::new();
     let transport = Transport {
         github_token: Some("secret".into()),
@@ -167,7 +181,10 @@ fn a_release_asset_uses_the_digest_github_states() {
     assert_eq!(files(&work.out())["r.bin"], b"asset");
     // The token goes to the API only.
     for request in server.requests() {
-        let expected = request.path.starts_with("/api/").then(|| "Bearer secret".to_owned());
+        let expected = request
+            .path
+            .starts_with("/api/")
+            .then(|| "Bearer secret".to_owned());
         assert_eq!(request.authorization, expected, "{}", request.path);
     }
 }
@@ -176,7 +193,10 @@ fn a_release_asset_uses_the_digest_github_states() {
 fn a_release_asset_must_match_the_digest() {
     let server = Server::start();
     release(&server, &[("r.bin", Some(b"asset"))]);
-    server.route("/dl/o/r/releases/download/v1/r.bin", Reply::Ok(b"changed".to_vec()));
+    server.route(
+        "/dl/o/r/releases/download/v1/r.bin",
+        Reply::Ok(b"changed".to_vec()),
+    );
     let error = online(
         &Workspace::new(),
         "a: {github: {repo: o/r, tag: v1, asset: r.bin}, to: /r.bin}",
@@ -203,20 +223,29 @@ fn an_asset_glob_matches_one_asset() {
         "a: {github: {repo: o/r, tag: v1, asset: '*.zip'}, unpack: /}",
         &server.transport(),
     );
-    assert!(error.contains("matches several assets of the o/r release v1: a.zip, b.zip"), "{error}");
+    assert!(
+        error.contains("matches several assets of the o/r release v1: a.zip, b.zip"),
+        "{error}"
+    );
     let error = online(
         &Workspace::new(),
         "a: {github: {repo: o/r, tag: v1, asset: '*.rar'}, unpack: /}",
         &server.transport(),
     );
-    assert!(error.contains("no asset matching *.rar. Its assets: a.zip, b.zip"), "{error}");
+    assert!(
+        error.contains("no asset matching *.rar. Its assets: a.zip, b.zip"),
+        "{error}"
+    );
 }
 
 #[test]
 fn an_asset_without_a_digest_needs_a_sha256() {
     let server = Server::start();
     release(&server, &[("r.bin", None)]);
-    server.route("/dl/o/r/releases/download/v1/r.bin", Reply::Ok(b"asset".to_vec()));
+    server.route(
+        "/dl/o/r/releases/download/v1/r.bin",
+        Reply::Ok(b"asset".to_vec()),
+    );
     let error = online(
         &Workspace::new(),
         "a: {github: {repo: o/r, tag: v1, asset: r.bin}, to: /r.bin}",
@@ -267,7 +296,10 @@ fn github_file(path: &str) -> String {
 fn a_commit_file_is_checked_then_builds_offline() {
     let server = Server::start();
     repository(&server, b"[a]\n", "behind");
-    server.route(&format!("/raw/o/r/{COMMIT}/dir/a%20b.ini"), Reply::Ok(b"[a]\n".to_vec()));
+    server.route(
+        &format!("/raw/o/r/{COMMIT}/dir/a%20b.ini"),
+        Reply::Ok(b"[a]\n".to_vec()),
+    );
     let work = Workspace::new();
     work.build_online(&github_file("dir/a b.ini"), &server.transport())
         .unwrap();
@@ -280,16 +312,30 @@ fn a_commit_file_is_checked_then_builds_offline() {
 fn a_commit_file_must_be_what_the_commit_records() {
     let server = Server::start();
     repository(&server, b"[a]\n", "behind");
-    server.route(&format!("/raw/o/r/{COMMIT}/dir/a%20b.ini"), Reply::Ok(b"[b]\n".to_vec()));
-    let error = online(&Workspace::new(), &github_file("dir/a b.ini"), &server.transport());
-    assert!(error.contains("does not match the file the commit records"), "{error}");
+    server.route(
+        &format!("/raw/o/r/{COMMIT}/dir/a%20b.ini"),
+        Reply::Ok(b"[b]\n".to_vec()),
+    );
+    let error = online(
+        &Workspace::new(),
+        &github_file("dir/a b.ini"),
+        &server.transport(),
+    );
+    assert!(
+        error.contains("does not match the file the commit records"),
+        "{error}"
+    );
 }
 
 #[test]
 fn a_commit_must_be_on_its_branch() {
     let server = Server::start();
     repository(&server, b"[a]\n", "diverged");
-    let error = online(&Workspace::new(), &github_file("dir/a b.ini"), &server.transport());
+    let error = online(
+        &Workspace::new(),
+        &github_file("dir/a b.ini"),
+        &server.transport(),
+    );
     assert!(error.contains("is not on the branch main"), "{error}");
 }
 
@@ -297,7 +343,11 @@ fn a_commit_must_be_on_its_branch() {
 fn a_commit_file_is_a_regular_file() {
     let server = Server::start();
     repository(&server, b"[a]\n", "behind");
-    for (path, what) in [("dir", "a folder"), ("link", "a symbolic link"), ("nope", "has no file nope")] {
+    for (path, what) in [
+        ("dir", "a folder"),
+        ("link", "a symbolic link"),
+        ("nope", "has no file nope"),
+    ] {
         let error = online(&Workspace::new(), &github_file(path), &server.transport());
         assert!(error.contains(what), "{path}: {error}");
     }
@@ -306,6 +356,9 @@ fn a_commit_file_is_a_regular_file() {
 #[test]
 fn offline_needs_a_checked_commit_file() {
     let error = Workspace::new().fails("posix", &github_file("dir/a b.ini"));
-    assert!(error.contains("has not been checked against its commit"), "{error}");
+    assert!(
+        error.contains("has not been checked against its commit"),
+        "{error}"
+    );
     assert!(error.contains("offline"), "{error}");
 }

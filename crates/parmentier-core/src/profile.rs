@@ -70,8 +70,14 @@ impl Profile {
             }
             return Ok(());
         }
-        if let Some(bad) = name.chars().find(|c| c.is_control() || "\"*:<>?\\|".contains(*c)) {
-            return Err(format!("{name:?} holds {bad:?}, which {} cannot store", self.label()));
+        if let Some(bad) = name
+            .chars()
+            .find(|c| c.is_control() || "\"*:<>?\\|".contains(*c))
+        {
+            return Err(format!(
+                "{name:?} holds {bad:?}, which {} cannot store",
+                self.label()
+            ));
         }
         if name.ends_with('.') || name.ends_with(' ') {
             return Err(format!(
@@ -79,7 +85,11 @@ impl Profile {
                 self.label()
             ));
         }
-        let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
         if RESERVED.contains(&stem.as_str()) {
             return Err(format!("{name:?} is a name DOS reserves"));
         }
@@ -92,9 +102,7 @@ impl Profile {
     /// Refuses a file larger than the filesystem holds.
     pub fn check_size(self, path: &TreePath, size: u64) -> Result<(), String> {
         if self == Self::Fat32 && size > FAT32_FILE_LIMIT {
-            return Err(format!(
-                "{path} is 4 GiB or larger: FAT32 cannot hold it"
-            ));
+            return Err(format!("{path} is 4 GiB or larger: FAT32 cannot hold it"));
         }
         Ok(())
     }
@@ -120,13 +128,27 @@ mod tests {
     fn fat_ignores_case_and_normalization() {
         let composed = path("/Café/A.txt");
         let decomposed = path("/cafe\u{301}/a.TXT");
-        assert_eq!(Profile::Fat32.fold(&composed), Profile::Fat32.fold(&decomposed));
-        assert_ne!(Profile::Posix.fold(&composed), Profile::Posix.fold(&decomposed));
+        assert_eq!(
+            Profile::Fat32.fold(&composed),
+            Profile::Fat32.fold(&decomposed)
+        );
+        assert_ne!(
+            Profile::Posix.fold(&composed),
+            Profile::Posix.fold(&decomposed)
+        );
     }
 
     #[test]
     fn fat_refuses_what_dos_cannot_store() {
-        for bad in ["/a:b", "/con", "/CON.txt", "/lpt1.log", "/trailing.", "/space ", "/q?"] {
+        for bad in [
+            "/a:b",
+            "/con",
+            "/CON.txt",
+            "/lpt1.log",
+            "/trailing.",
+            "/space ",
+            "/q?",
+        ] {
             assert!(Profile::Fat32.check(&path(bad)).is_err(), "{bad}");
             assert!(Profile::Exfat.check(&path(bad)).is_err(), "{bad}");
             assert!(Profile::Posix.check(&path(bad)).is_ok(), "{bad}");

@@ -21,7 +21,11 @@ pub(crate) struct Archives<'a> {
 }
 
 impl<'a> Archives<'a> {
-    pub(crate) fn new(cache: &'a Cache, limits: &'a Limits, blobs: &'a BTreeMap<JobKey, Blob>) -> Self {
+    pub(crate) fn new(
+        cache: &'a Cache,
+        limits: &'a Limits,
+        blobs: &'a BTreeMap<JobKey, Blob>,
+    ) -> Self {
         Self {
             cache,
             limits,
@@ -50,7 +54,11 @@ impl<'a> Archives<'a> {
 }
 
 /// Places every package of `target` into a new tree.
-pub(crate) fn place(target: &TargetPlan, archives: &mut Archives<'_>, readers: &mut Readers) -> Result<Tree> {
+pub(crate) fn place(
+    target: &TargetPlan,
+    archives: &mut Archives<'_>,
+    readers: &mut Readers,
+) -> Result<Tree> {
     let mut tree = Tree::new(target.profile);
     for package in &target.packages {
         for placement in &package.placements {

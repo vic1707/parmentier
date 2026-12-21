@@ -69,7 +69,8 @@ impl Staging {
     pub(crate) fn publish(self) -> Result<()> {
         let staged = self.folder.path().to_owned();
         // A temporary folder is private (0700); the output is not.
-        sys::set_mode(&staged, crate::archive::FOLDER_MODE).map_err(|error| write(&staged, error))?;
+        sys::set_mode(&staged, crate::archive::FOLDER_MODE)
+            .map_err(|error| write(&staged, error))?;
         sys::sync_dir(&staged).map_err(|error| write(&staged, error))?;
         sys::rename_noreplace(&staged, &self.output).map_err(|error| {
             ErrorKind::Publish(format!(

@@ -16,7 +16,10 @@ use std::{
 use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/switch-basic.yaml");
+const EXAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../examples/switch-basic.yaml"
+);
 
 /// An entry of a fixture archive: a folder ends with `/`.
 type Entry<'a> = (&'a str, &'a [u8]);
@@ -158,7 +161,11 @@ fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
         for entry in fs::read_dir(&folder).unwrap() {
             let path = entry.unwrap().path();
             let metadata = fs::symlink_metadata(&path).unwrap();
-            let relative = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             let mode = metadata.permissions().mode() & 0o7777;
             if metadata.is_dir() {
                 pending.push(path);
@@ -236,16 +243,27 @@ fn builds_offline_from_the_cache() {
     for folder in ["atmosphere/flags", "bootloader/ini"] {
         assert_eq!(tree[folder], (None, 0o755), "{folder}");
     }
-    assert_eq!(tree["atmosphere/contents/420000000000000B/flags/boot2.flag"].0.as_deref(), Some(&b""[..]));
+    assert_eq!(
+        tree["atmosphere/contents/420000000000000B/flags/boot2.flag"]
+            .0
+            .as_deref(),
+        Some(&b""[..])
+    );
     let config = tree["config/sys-patch/config.ini"].0.clone().unwrap();
     assert!(config.starts_with(b"[options]\npatch_sysmmc=1"));
     assert!(config.ends_with(b"search all patterns\n"));
-    assert_eq!(tree["switch/sphaira/sphaira.nro"].0.as_deref(), Some(&b"sphaira"[..]));
+    assert_eq!(
+        tree["switch/sphaira/sphaira.nro"].0.as_deref(),
+        Some(&b"sphaira"[..])
+    );
     // Modes: archive bits kept, 0644 otherwise.
     assert_eq!(tree["switch/.overlays/run.sh"].1, 0o755);
     assert_eq!(tree["hbmenu.nro"].1, 0o644);
     assert_eq!(tree["bootloader/hekate_ipl.ini"].1, 0o644);
-    assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(
+        fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
     // Nothing is left beside the output.
     let beside: Vec<PathBuf> = fs::read_dir(work.path())
         .unwrap()
@@ -282,7 +300,13 @@ fn refuses_an_existing_output() {
     let work = TempDir::new().unwrap();
     let output = parm(
         cache.path(),
-        &["build", EXAMPLE, "-o", work.path().to_str().unwrap(), "--offline"],
+        &[
+            "build",
+            EXAMPLE,
+            "-o",
+            work.path().to_str().unwrap(),
+            "--offline",
+        ],
     );
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -311,7 +335,10 @@ fn check_lists_placements_without_fetching() {
     let output = parm(cache.path(), &["check", EXAMPLE]);
     succeeds(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("sd › dns-tester: to /switch/Switch_90DNS_tester.nro"), "{stdout}");
+    assert!(
+        stdout.contains("sd › dns-tester: to /switch/Switch_90DNS_tester.nro"),
+        "{stdout}"
+    );
     assert!(fs::read_dir(cache.path()).unwrap().next().is_none());
 }
 
@@ -320,8 +347,11 @@ fn the_schema_command_prints_the_committed_schema() {
     let cache = TempDir::new().unwrap();
     let output = parm(cache.path(), &["schema"]);
     succeeds(&output);
-    let committed =
-        fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/parmentier.schema.json")).unwrap();
+    let committed = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schema/parmentier.schema.json"
+    ))
+    .unwrap();
     assert_eq!(output.stdout, committed);
 }
 
@@ -331,7 +361,15 @@ fn reads_the_recipe_from_stdin() {
     let work = TempDir::new().unwrap();
     let out = work.path().join("sd");
     let mut child = Command::new(env!("CARGO_BIN_EXE_parm"))
-        .args(["build", "-", "-o", out.to_str().unwrap(), "--offline", "--target", "sd"])
+        .args([
+            "build",
+            "-",
+            "-o",
+            out.to_str().unwrap(),
+            "--offline",
+            "--target",
+            "sd",
+        ])
         .env("PARMENTIER_CACHE", cache.path())
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())

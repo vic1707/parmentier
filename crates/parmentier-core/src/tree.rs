@@ -72,7 +72,10 @@ impl Tree {
     fn spelled(&self, path: &TreePath) -> TreePath {
         let mut spelled = TreePath::default();
         for (depth, name) in path.names().iter().enumerate() {
-            spelled = match self.folders.get(&self.profile.fold(&path.prefix(depth + 1))) {
+            spelled = match self
+                .folders
+                .get(&self.profile.fold(&path.prefix(depth + 1)))
+            {
                 Some(folder) => folder.path.clone(),
                 None => spelled.child(name),
             };
@@ -234,9 +237,24 @@ mod tests {
     fn overwrite_and_keep_first_leave_a_notice() {
         let cache = Cache::temporary().unwrap();
         let mut tree = Tree::new(Profile::Posix);
-        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Overwrite).unwrap();
-        add(&mut tree, node(&cache, "/a", b"2", "two"), Collisions::Overwrite).unwrap();
-        add(&mut tree, node(&cache, "/a", b"3", "three"), Collisions::KeepFirst).unwrap();
+        add(
+            &mut tree,
+            node(&cache, "/a", b"1", "one"),
+            Collisions::Overwrite,
+        )
+        .unwrap();
+        add(
+            &mut tree,
+            node(&cache, "/a", b"2", "two"),
+            Collisions::Overwrite,
+        )
+        .unwrap();
+        add(
+            &mut tree,
+            node(&cache, "/a", b"3", "three"),
+            Collisions::KeepFirst,
+        )
+        .unwrap();
         let file = tree.files().next().unwrap();
         assert_eq!(file.owner.as_str(), "two");
         assert_eq!(tree.notices().len(), 2);
@@ -246,9 +264,24 @@ mod tests {
     fn error_allows_identical_files_only() {
         let cache = Cache::temporary().unwrap();
         let mut tree = Tree::new(Profile::Posix);
-        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Error).unwrap();
-        add(&mut tree, node(&cache, "/a", b"1", "two"), Collisions::Error).unwrap();
-        let error = add(&mut tree, node(&cache, "/a", b"2", "three"), Collisions::Error).unwrap_err();
+        add(
+            &mut tree,
+            node(&cache, "/a", b"1", "one"),
+            Collisions::Error,
+        )
+        .unwrap();
+        add(
+            &mut tree,
+            node(&cache, "/a", b"1", "two"),
+            Collisions::Error,
+        )
+        .unwrap();
+        let error = add(
+            &mut tree,
+            node(&cache, "/a", b"2", "three"),
+            Collisions::Error,
+        )
+        .unwrap_err();
         assert!(error.contains("one and three both place /a"), "{error}");
     }
 
@@ -256,8 +289,18 @@ mod tests {
     fn one_package_never_places_a_path_twice() {
         let cache = Cache::temporary().unwrap();
         let mut tree = Tree::new(Profile::Posix);
-        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Overwrite).unwrap();
-        let error = add(&mut tree, node(&cache, "/a", b"2", "one"), Collisions::Overwrite).unwrap_err();
+        add(
+            &mut tree,
+            node(&cache, "/a", b"1", "one"),
+            Collisions::Overwrite,
+        )
+        .unwrap();
+        let error = add(
+            &mut tree,
+            node(&cache, "/a", b"2", "one"),
+            Collisions::Overwrite,
+        )
+        .unwrap_err();
         assert!(error.contains("places two files"), "{error}");
     }
 
@@ -265,10 +308,24 @@ mod tests {
     fn fat_folds_case_and_keeps_the_first_spelling() {
         let cache = Cache::temporary().unwrap();
         let mut tree = Tree::new(Profile::Fat32);
-        add(&mut tree, node(&cache, "/Atmosphere/a", b"1", "one"), Collisions::Error).unwrap();
-        add(&mut tree, node(&cache, "/atmosphere/B", b"2", "two"), Collisions::Error).unwrap();
-        let error = add(&mut tree, node(&cache, "/ATMOSPHERE/A", b"3", "three"), Collisions::Error)
-            .unwrap_err();
+        add(
+            &mut tree,
+            node(&cache, "/Atmosphere/a", b"1", "one"),
+            Collisions::Error,
+        )
+        .unwrap();
+        add(
+            &mut tree,
+            node(&cache, "/atmosphere/B", b"2", "two"),
+            Collisions::Error,
+        )
+        .unwrap();
+        let error = add(
+            &mut tree,
+            node(&cache, "/ATMOSPHERE/A", b"3", "three"),
+            Collisions::Error,
+        )
+        .unwrap_err();
         assert!(error.contains("both place"), "{error}");
         let paths: Vec<String> = tree.files().map(|file| file.path.to_string()).collect();
         assert_eq!(paths, ["/Atmosphere/a", "/Atmosphere/B"]);
@@ -280,9 +337,29 @@ mod tests {
     fn a_file_and_a_folder_never_share_a_path() {
         let cache = Cache::temporary().unwrap();
         let mut tree = Tree::new(Profile::Posix);
-        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Overwrite).unwrap();
-        assert!(add(&mut tree, node(&cache, "/a/b", b"2", "two"), Collisions::Overwrite).is_err());
-        tree.add_folder(&TreePath::parse("/c").unwrap(), &name("one")).unwrap();
-        assert!(add(&mut tree, node(&cache, "/c", b"2", "two"), Collisions::Overwrite).is_err());
+        add(
+            &mut tree,
+            node(&cache, "/a", b"1", "one"),
+            Collisions::Overwrite,
+        )
+        .unwrap();
+        assert!(
+            add(
+                &mut tree,
+                node(&cache, "/a/b", b"2", "two"),
+                Collisions::Overwrite
+            )
+            .is_err()
+        );
+        tree.add_folder(&TreePath::parse("/c").unwrap(), &name("one"))
+            .unwrap();
+        assert!(
+            add(
+                &mut tree,
+                node(&cache, "/c", b"2", "two"),
+                Collisions::Overwrite
+            )
+            .is_err()
+        );
     }
 }

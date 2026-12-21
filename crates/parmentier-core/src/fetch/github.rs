@@ -65,8 +65,9 @@ pub(crate) fn find_asset(http: &Http, asset: &GithubAsset) -> Result<Release, Fa
     let metadata = http
         .fetch(&url, RELEASE_BYTES)
         .map_err(|error| format!("cannot read the {repo} release {tag}: {error}"))?;
-    let release: ReleaseMetadata = serde_json::from_slice(&metadata)
-        .map_err(|error| format!("GitHub sent invalid metadata for the {repo} release {tag}: {error}"))?;
+    let release: ReleaseMetadata = serde_json::from_slice(&metadata).map_err(|error| {
+        format!("GitHub sent invalid metadata for the {repo} release {tag}: {error}")
+    })?;
     let mut matching = release
         .assets
         .iter()
@@ -194,7 +195,9 @@ pub(crate) fn find_file(http: &Http, cache: &Cache, file: &GithubFile) -> Result
         } else {
             ""
         };
-        return Err(format!("the {repo} commit {commit} has no file {path}{hint}"));
+        return Err(format!(
+            "the {repo} commit {commit} has no file {path}{hint}"
+        ));
     };
     let what = match (entry.kind.as_str(), entry.mode.as_str()) {
         ("blob", "100644" | "100755") => None,
@@ -221,22 +224,30 @@ pub(crate) fn find_file(http: &Http, cache: &Cache, file: &GithubFile) -> Result
 }
 
 /// Refuses a commit that is not on `branch`, as GitHub compares them.
-fn check_branch(http: &Http, repo: &RepoName, commit: Commit, branch: &Branch) -> Result<(), Failure> {
+fn check_branch(
+    http: &Http,
+    repo: &RepoName,
+    commit: Commit,
+    branch: &Branch,
+) -> Result<(), Failure> {
     let url = http.transport().github_api.join(&format!(
         "repos/{repo}/compare/{}...{commit}?per_page=1",
         url_path(branch.as_str())
     ))?;
     let branch = branch.as_str();
-    let comparison = http
-        .fetch(&url, COMPARISON_BYTES)
-        .map_err(|error| format!("cannot compare the {repo} branch {branch} with {commit}: {error}"))?;
-    let comparison: Comparison = serde_json::from_slice(&comparison)
-        .map_err(|error| format!("GitHub sent an invalid comparison of the {repo} branch {branch}: {error}"))?;
+    let comparison = http.fetch(&url, COMPARISON_BYTES).map_err(|error| {
+        format!("cannot compare the {repo} branch {branch} with {commit}: {error}")
+    })?;
+    let comparison: Comparison = serde_json::from_slice(&comparison).map_err(|error| {
+        format!("GitHub sent an invalid comparison of the {repo} branch {branch}: {error}")
+    })?;
     // The commit is on the branch when the branch is it or has moved past it.
     if matches!(comparison.status.as_str(), "identical" | "behind") {
         Ok(())
     } else {
-        Err(format!("the {repo} commit {commit} is not on the branch {branch}"))
+        Err(format!(
+            "the {repo} commit {commit} is not on the branch {branch}"
+        ))
     }
 }
 
@@ -252,8 +263,9 @@ fn tree(http: &Http, cache: &Cache, repo: &RepoName, commit: Commit) -> Result<T
     let listing = http
         .fetch(&url, TREE_BYTES)
         .map_err(|error| format!("cannot list the files of the {repo} commit {commit}: {error}"))?;
-    let listing: TreeMetadata = serde_json::from_slice(&listing)
-        .map_err(|error| format!("GitHub sent an invalid file list for the {repo} commit {commit}: {error}"))?;
+    let listing: TreeMetadata = serde_json::from_slice(&listing).map_err(|error| {
+        format!("GitHub sent an invalid file list for the {repo} commit {commit}: {error}")
+    })?;
     if listing.truncated {
         return Err(format!(
             "GitHub lists the {repo} commit {commit} only in part: the repository is too large"

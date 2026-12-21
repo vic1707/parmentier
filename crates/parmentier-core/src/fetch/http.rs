@@ -163,7 +163,10 @@ impl Http {
         // Only URLs under the API's own URL are the API's: the token goes nowhere else.
         let is_api = self.transport.github_api.holds(url);
         if is_api {
-            request = request.header(ACCEPT, HeaderValue::from_static("application/vnd.github+json"));
+            request = request.header(
+                ACCEPT,
+                HeaderValue::from_static("application/vnd.github+json"),
+            );
             if let Some(token) = &self.transport.github_token {
                 let value = HeaderValue::from_str(&format!("Bearer {token}"))
                     .map_err(|_| "GITHUB_TOKEN holds characters a header cannot")?;
@@ -175,9 +178,7 @@ impl Http {
             .map_err(|error| describe(&error.without_url()))?;
         match response.status() {
             StatusCode::OK => Ok(response),
-            status @ (StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
-                if is_api =>
-            {
+            status @ (StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS) if is_api => {
                 Err(format!(
                     "HTTP {}: GitHub may be limiting requests; set GITHUB_TOKEN to raise the limit",
                     status.as_u16()
@@ -202,7 +203,8 @@ impl Http {
 
     /// Streams a file of any size into `sink`.
     pub(crate) fn download(&self, url: &HttpsUrl, sink: &mut dyn Write) -> Result<u64, Failure> {
-        io::copy(&mut self.response(url)?, sink).map_err(|error| format!("incomplete download: {error}"))
+        io::copy(&mut self.response(url)?, sink)
+            .map_err(|error| format!("incomplete download: {error}"))
     }
 }
 
@@ -229,7 +231,10 @@ mod tests {
     fn github_defaults_are_base_urls() {
         let transport = Transport::default();
         assert_eq!(transport.github_api.to_string(), "https://api.github.com/");
-        assert_eq!(transport.github_raw.to_string(), "https://raw.githubusercontent.com/");
+        assert_eq!(
+            transport.github_raw.to_string(),
+            "https://raw.githubusercontent.com/"
+        );
     }
 
     #[test]

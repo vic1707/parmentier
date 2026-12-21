@@ -95,7 +95,11 @@ impl<W: Write> Hashed<W> {
 
     /// The inner writer, the SHA-256 of everything written, and its size.
     pub fn finish(self) -> (W, Sha256, u64) {
-        (self.inner, Sha256(self.digest.finalize().into()), self.written)
+        (
+            self.inner,
+            Sha256(self.digest.finalize().into()),
+            self.written,
+        )
     }
 }
 

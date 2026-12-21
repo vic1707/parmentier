@@ -70,41 +70,101 @@ mod tests {
     /// Recipes the parser and the schema must both refuse, with the rule each breaks.
     fn refused() -> Vec<(&'static str, String)> {
         let packages = [
-            ("url without sha256", "a: {url: 'https://example.org/a', to: /a}".to_owned()),
-            ("http url", format!("a: {{url: 'http://example.org/a', sha256: {SHA}, to: /a}}")),
-            ("two sources", "a: {path: a, inline: aGk=, to: /a}".to_owned()),
+            (
+                "url without sha256",
+                "a: {url: 'https://example.org/a', to: /a}".to_owned(),
+            ),
+            (
+                "http url",
+                format!("a: {{url: 'http://example.org/a', sha256: {SHA}, to: /a}}"),
+            ),
+            (
+                "two sources",
+                "a: {path: a, inline: aGk=, to: /a}".to_owned(),
+            ),
             ("no placement", "a: {path: a.zip}".to_owned()),
-            ("two placements", "a: {path: a.zip, to: /a, unpack: /}".to_owned()),
-            ("placement without source", "a: {to: /a, post: x}".to_owned()),
-            ("text with member", "a: {text: x, member: y, to: /a}".to_owned()),
+            (
+                "two placements",
+                "a: {path: a.zip, to: /a, unpack: /}".to_owned(),
+            ),
+            (
+                "placement without source",
+                "a: {to: /a, post: x}".to_owned(),
+            ),
+            (
+                "text with member",
+                "a: {text: x, member: y, to: /a}".to_owned(),
+            ),
             ("text unpacked", "a: {text: x, unpack: /}".to_owned()),
-            ("member unpacked", "a: {path: a.zip, member: x, unpack: /}".to_owned()),
-            ("newline without text", "a: {path: a, newline: crlf, to: /a}".to_owned()),
+            (
+                "member unpacked",
+                "a: {path: a.zip, member: x, unpack: /}".to_owned(),
+            ),
+            (
+                "newline without text",
+                "a: {path: a, newline: crlf, to: /a}".to_owned(),
+            ),
             ("root as a file", "a: {path: a, to: /}".to_owned()),
             ("folder as a file", "a: {path: a, to: /a/}".to_owned()),
             ("dot-dot path", "a: {path: a, to: /a/../b}".to_owned()),
             ("unknown key", "a: {path: a, to: /a, unpakc: /}".to_owned()),
-            ("sha256 without source", format!("a: {{sha256: {SHA}, post: x}}")),
+            (
+                "sha256 without source",
+                format!("a: {{sha256: {SHA}, post: x}}"),
+            ),
             ("empty package", "a: {collisions: error}".to_owned()),
-            ("latest tag", "a: {github: {repo: o/r, tag: latest, asset: a.zip}, unpack: /}".to_owned()),
-            ("bad repo", "a: {github: {repo: o, tag: v1, asset: a.zip}, unpack: /}".to_owned()),
-            ("short commit", "a: {github_file: {repo: o/r, commit: abc123, path: a}, to: /a}".to_owned()),
+            (
+                "latest tag",
+                "a: {github: {repo: o/r, tag: latest, asset: a.zip}, unpack: /}".to_owned(),
+            ),
+            (
+                "bad repo",
+                "a: {github: {repo: o, tag: v1, asset: a.zip}, unpack: /}".to_owned(),
+            ),
+            (
+                "short commit",
+                "a: {github_file: {repo: o/r, commit: abc123, path: a}, to: /a}".to_owned(),
+            ),
             ("bad sha256", "a: {path: a, sha256: abc, to: /a}".to_owned()),
-            ("extract from /", "a: {path: a.zip, extract: {'/x/**': /x/}}".to_owned()),
+            (
+                "extract from /",
+                "a: {path: a.zip, extract: {'/x/**': /x/}}".to_owned(),
+            ),
             ("empty extract", "a: {path: a.zip, extract: {}}".to_owned()),
             ("empty files", "a: {files: {}}".to_owned()),
-            ("file without source", "a: {files: {/a: {sha256: x}}}".to_owned()),
+            (
+                "file without source",
+                "a: {files: {/a: {sha256: x}}}".to_owned(),
+            ),
             ("bad name", "A: {path: a, to: /a}".to_owned()),
             ("hook with url", "a: {post: {url: x}}".to_owned()),
-            ("bad collisions", "a: {path: a, to: /a, collisions: maybe}".to_owned()),
+            (
+                "bad collisions",
+                "a: {path: a, to: /a, collisions: maybe}".to_owned(),
+            ),
             ("empty path", "a: {path: '', to: /a}".to_owned()),
             ("empty hook", "a: {post: ''}".to_owned()),
             ("empty hook path", "a: {post: {path: ''}}".to_owned()),
-            ("absolute member", "a: {path: a.zip, member: /x, to: /a}".to_owned()),
-            ("dot-dot member", "a: {path: a.zip, member: a/../x, to: /a}".to_owned()),
-            ("folder member", "a: {path: a.zip, member: a/, to: /a}".to_owned()),
-            ("backslash member", "a: {path: a.zip, member: 'a\\b', to: /a}".to_owned()),
-            ("drive member", "a: {path: a.zip, member: 'C:/x', to: /a}".to_owned()),
+            (
+                "absolute member",
+                "a: {path: a.zip, member: /x, to: /a}".to_owned(),
+            ),
+            (
+                "dot-dot member",
+                "a: {path: a.zip, member: a/../x, to: /a}".to_owned(),
+            ),
+            (
+                "folder member",
+                "a: {path: a.zip, member: a/, to: /a}".to_owned(),
+            ),
+            (
+                "backslash member",
+                "a: {path: a.zip, member: 'a\\b', to: /a}".to_owned(),
+            ),
+            (
+                "drive member",
+                "a: {path: a.zip, member: 'C:/x', to: /a}".to_owned(),
+            ),
         ];
         let mut refused: Vec<(&'static str, String)> = packages
             .into_iter()
@@ -146,7 +206,10 @@ mod tests {
             assert!(errors.is_empty(), "the schema refuses\n{yaml}\n{errors:#?}");
         }
         for (rule, yaml) in refused() {
-            assert!(Recipe::parse(&yaml).is_err(), "the parser accepts {rule}:\n{yaml}");
+            assert!(
+                Recipe::parse(&yaml).is_err(),
+                "the parser accepts {rule}:\n{yaml}"
+            );
             assert!(
                 !validator.is_valid(&as_json(&yaml)),
                 "the schema accepts {rule}:\n{yaml}"

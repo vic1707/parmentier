@@ -82,7 +82,9 @@ impl TreePath {
 
     /// The path below `root` on this machine.
     pub fn under(&self, root: &std::path::Path) -> PathBuf {
-        self.0.iter().fold(root.to_owned(), |path, name| path.join(name))
+        self.0
+            .iter()
+            .fold(root.to_owned(), |path, name| path.join(name))
     }
 
     /// The path's first `count` names.

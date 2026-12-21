@@ -107,7 +107,9 @@ impl Cli {
                     None => Cache::temporary()?,
                 };
                 let transport = Transport {
-                    github_token: env::var("GITHUB_TOKEN").ok().filter(|token| !token.is_empty()),
+                    github_token: env::var("GITHUB_TOKEN")
+                        .ok()
+                        .filter(|token| !token.is_empty()),
                     ..Transport::default()
                 };
                 let options = Options {
@@ -179,7 +181,10 @@ fn read_recipe(path: &Path, base: Option<PathBuf>) -> Result<(Recipe, PathBuf)> 
         io::stdin()
             .read_to_string(&mut text)
             .context("cannot read the recipe from stdin")?;
-        (text, env::current_dir().context("cannot find the current folder")?)
+        (
+            text,
+            env::current_dir().context("cannot find the current folder")?,
+        )
     } else {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;

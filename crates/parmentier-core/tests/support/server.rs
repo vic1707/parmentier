@@ -63,11 +63,15 @@ impl Server {
             .unwrap();
         let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("https://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+        let base = format!(
+            "https://127.0.0.1:{}/",
+            listener.local_addr().unwrap().port()
+        );
         let routes: Arc<Mutex<BTreeMap<String, Reply>>> = Arc::default();
         let requests: Arc<Mutex<Vec<Request>>> = Arc::default();
         {
-            let (routes, requests, base) = (Arc::clone(&routes), Arc::clone(&requests), base.clone());
+            let (routes, requests, base) =
+                (Arc::clone(&routes), Arc::clone(&requests), base.clone());
             thread::spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(stream) = stream else { continue };

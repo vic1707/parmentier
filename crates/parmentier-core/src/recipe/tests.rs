@@ -9,7 +9,10 @@ const SHA: &str = "08f1a17a588caabd06cddb7d6342284589ddba253e23745ab03a27c3e2ec4
 
 /// `packages` as the packages of a target `sd`.
 fn recipe_with(packages: &str) -> String {
-    let indented: String = packages.lines().map(|line| format!("      {line}\n")).collect();
+    let indented: String = packages
+        .lines()
+        .map(|line| format!("      {line}\n"))
+        .collect();
     format!("parmentier: 1\ntargets:\n  sd:\n    profile: fat32\n    packages:\n{indented}")
 }
 
@@ -18,7 +21,9 @@ fn read(packages: &str) -> Result<Recipe> {
 }
 
 fn message(packages: &str) -> String {
-    read(packages).expect_err("the recipe must be refused").to_string()
+    read(packages)
+        .expect_err("the recipe must be refused")
+        .to_string()
 }
 
 #[test]
@@ -89,7 +94,10 @@ fn a_url_needs_its_sha256() {
 #[test]
 fn placements_are_explicit_and_single() {
     let error = message("a: {path: a.zip}");
-    assert!(error.contains("give the main source's placement"), "{error}");
+    assert!(
+        error.contains("give the main source's placement"),
+        "{error}"
+    );
     let error = message("a: {path: a.zip, to: /a, unpack: /}");
     assert!(error.contains("give only one placement"), "{error}");
     let error = message("a: {to: /a, post: x}");
@@ -99,7 +107,10 @@ fn placements_are_explicit_and_single() {
 #[test]
 fn keys_that_belong_to_other_sources_are_refused() {
     let error = message("a: {path: a, newline: crlf, to: /a}");
-    assert!(error.contains("`newline` only applies to a `text` source"), "{error}");
+    assert!(
+        error.contains("`newline` only applies to a `text` source"),
+        "{error}"
+    );
     let error = message("a: {text: x, member: y, to: /a}");
     assert!(error.contains("takes no `member`"), "{error}");
     let error = message("a: {text: x, unpack: /}");
@@ -141,7 +152,9 @@ fn a_package_must_do_something() {
 
 #[test]
 fn only_format_one_exists() {
-    let error = Recipe::parse("parmentier: 2\ntargets: {}").unwrap_err().to_string();
+    let error = Recipe::parse("parmentier: 2\ntargets: {}")
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("format 2 is unknown"), "{error}");
 }
 
@@ -161,7 +174,10 @@ fn limits_read_units() {
 fn hooks_read_as_text_or_path() {
     let recipe = read("a: {post: 'log.info(1)'}\nb: {check: {path: hooks/b.luau}}").unwrap();
     let packages = &recipe.targets[0].packages;
-    assert_eq!(packages[0].post, Some(hook::Hook::Text("log.info(1)".into())));
+    assert_eq!(
+        packages[0].post,
+        Some(hook::Hook::Text("log.info(1)".into()))
+    );
     assert_eq!(
         packages[1].check,
         Some(hook::Hook::Path("hooks/b.luau".into()))
