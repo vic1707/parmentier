@@ -17,11 +17,33 @@ use crate::{
 pub(crate) fn materialize(tree: &Tree, root: &Path, readers: &mut Readers) -> Result<()> {
     for folder in tree.folders() {
         let path = folder.path.under(root);
-        fs::create_dir(&path).map_err(|error| write(&path, error))?;
+        fs::create_dir(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                ErrorKind::Profile(format!(
+                    "{} clashes with another folder of the tree: the folder being written ignores case, but the {} profile does not",
+                    folder.path,
+                    tree.profile()
+                ))
+                .into()
+            } else {
+                write(&path, error)
+            }
+        })?;
     }
     for node in tree.files() {
         let path = node.path.under(root);
-        let file = File::create_new(&path).map_err(|error| write(&path, error))?;
+        let file = File::create_new(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                ErrorKind::Profile(format!(
+                    "{} clashes with another file of the tree: the folder being written ignores case, but the {} profile does not",
+                    node.path,
+                    tree.profile()
+                ))
+                .into()
+            } else {
+                write(&path, error)
+            }
+        })?;
         let mut writer = BufWriter::new(file);
         readers
             .copy(&node.blob, &mut writer)

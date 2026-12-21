@@ -19,6 +19,16 @@ pub enum Profile {
     Posix,
 }
 
+impl std::fmt::Display for Profile {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Fat32 => "fat32",
+            Self::Exfat => "exfat",
+            Self::Posix => "posix",
+        })
+    }
+}
+
 /// The largest file FAT32 holds.
 const FAT32_FILE_LIMIT: u64 = u32::MAX as u64;
 

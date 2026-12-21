@@ -121,8 +121,9 @@ impl Http {
             return Err("a download must use HTTPS, with no user, password or fragment".into());
         }
         let mut request = self.client.get(url.clone());
-        let api = &self.transport.github_api;
-        if url.origin() == api.origin() {
+        // Only URLs under the API's own URL are the API's: the token goes nowhere else.
+        let is_api = url.as_str().starts_with(self.transport.github_api.as_str());
+        if is_api {
             request = request.header(ACCEPT, HeaderValue::from_static("application/vnd.github+json"));
             if let Some(token) = &self.transport.github_token {
                 let value = HeaderValue::from_str(&format!("Bearer {token}"))
@@ -136,7 +137,7 @@ impl Http {
         match response.status() {
             StatusCode::OK => Ok(response),
             status @ (StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
-                if url.origin() == api.origin() =>
+                if is_api =>
             {
                 Err(format!(
                     "HTTP {}: GitHub may be limiting requests; set GITHUB_TOKEN to raise the limit",
