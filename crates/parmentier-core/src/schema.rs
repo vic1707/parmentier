@@ -63,9 +63,7 @@ mod tests {
         ]
         .map(|packages| recipe(&packages))
         .into_iter()
-        .chain([format!(
-            "parmentier: 1\nlimits: {{archive_member: 1 GiB, hook_ticks: 5}}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {{inline: aGk=, to: /a}}\n"
-        )])
+        .chain(["parmentier: 1\nlimits: {archive_member: 1 GiB, hook_ticks: 5}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {inline: aGk=, to: /a}\n".to_owned()])
         .collect()
     }
 

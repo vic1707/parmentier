@@ -1,14 +1,171 @@
 // SPDX-License-Identifier: 0BSD
 //! Builds directory trees from declarative, hash-pinned recipes.
+//!
+//! A build runs in phases: parse, plan, fetch, place, validate, materialize
+//! and publish. Only fetch uses the network, and nothing reaches the output
+//! until the whole tree is known to be valid.
+pub mod archive;
+pub mod blob;
+pub mod cache;
 pub mod error;
+pub mod fetch;
 pub mod hash;
+mod materialize;
+mod place;
+pub mod plan;
 pub mod profile;
+mod publish;
 pub mod recipe;
 pub mod schema;
+mod sys;
+pub mod tree;
 mod yaml;
 
+use std::{collections::BTreeMap, path::Path};
+
+use serde_json::json;
+
 pub use self::{
+    cache::Cache,
     error::{Error, ErrorKind, Location, Result},
+    fetch::{
+        Network,
+        http::{Roots, Transport},
+    },
     hash::Sha256,
+    plan::Plan,
     recipe::Recipe,
 };
+use self::{
+    blob::{Blob, Readers},
+    plan::JobKey,
+    recipe::Name,
+};
+
+/// Hears what a build does. The library never prints.
+pub trait Observer: Sync {
+    /// Something under way, such as a download.
+    fn progress(&self, _message: &str) {}
+    /// Something the user should know, such as a file replaced by another package's.
+    fn notice(&self, _message: &str) {}
+}
+
+/// An observer that ignores everything.
+pub struct Quiet;
+
+impl Observer for Quiet {}
+
+/// How a build runs.
+pub struct Options<'a> {
+    /// Where the recipe's relative paths start.
+    pub base: &'a Path,
+    /// The one target to build, whose tree is then the output. Without one,
+    /// every target is built into a folder of the output named after it.
+    pub target: Option<&'a str>,
+    pub cache: &'a Cache,
+    pub network: Network<'a>,
+    pub observer: &'a dyn Observer,
+}
+
+/// What a build made.
+#[derive(Clone, Debug)]
+pub struct Report {
+    /// The SHA-256 of everything the output depends on.
+    pub identity: Sha256,
+    pub targets: Vec<Name>,
+}
+
+/// Checks a recipe without fetching anything: parse and plan.
+pub fn check(recipe: &Recipe, base: &Path, target: Option<&str>) -> Result<Plan> {
+    plan::plan(recipe, base, target)
+}
+
+/// Builds the recipe into `output`, which must not exist.
+pub fn build(recipe: &Recipe, output: &Path, options: &Options<'_>) -> Result<Report> {
+    publish::check_output(output)?;
+    let plan = plan::plan(recipe, options.base, options.target)?;
+    let blobs = fetch::fetch(&plan, options.cache, &options.network, options.observer)?;
+    let identity = identity(&plan, &blobs);
+    let mut readers = Readers::default();
+    let mut archives = place::Archives::new(options.cache, &plan.limits, &blobs);
+    let mut trees = Vec::new();
+    for target in &plan.targets {
+        let at = Location::default().target(&target.name);
+        let tree = place::place(target, &mut archives, &mut readers)?;
+        tree.validate()
+            .map_err(|reason| Error::from(ErrorKind::Profile(reason)).at(&at))?;
+        for notice in tree.notices() {
+            options.observer.notice(&format!("{}: {notice}", target.name));
+        }
+        trees.push((target.name.clone(), tree));
+    }
+    let staging = publish::Staging::new(output)?;
+    match (options.target, trees.as_slice()) {
+        (Some(_), [(_, tree)]) => materialize::materialize(tree, staging.path(), &mut readers)?,
+        _ => {
+            for (name, tree) in &trees {
+                let folder = staging.path().join(name.as_str());
+                std::fs::create_dir(&folder).map_err(|error| error::write(&folder, error))?;
+                materialize::materialize(tree, &folder, &mut readers)?;
+            }
+        }
+    }
+    staging.publish()?;
+    Ok(Report {
+        identity,
+        targets: trees.into_iter().map(|(name, _)| name).collect(),
+    })
+}
+
+/// The SHA-256 of a canonical form of the plan, once every source's hash is known.
+fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
+    let sha256 = |job: &JobKey| match blobs.get(job) {
+        Some(Blob::File { sha256, .. }) => sha256.hex(),
+        _ => String::new(),
+    };
+    let targets: Vec<_> = plan
+        .targets
+        .iter()
+        .map(|target| {
+            let packages: Vec<_> = target
+                .packages
+                .iter()
+                .map(|package| {
+                    let placements: Vec<_> = package
+                        .placements
+                        .iter()
+                        .map(|placement| {
+                            json!({
+                                "sha256": sha256(&placement.job),
+                                "member": placement.member.as_ref().map(ToString::to_string),
+                                "op": placement.op.describe(),
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "name": package.name.as_str(),
+                        "collisions": format!("{:?}", package.collisions),
+                        "placements": placements,
+                    })
+                })
+                .collect();
+            json!({
+                "name": target.name.as_str(),
+                "profile": format!("{:?}", target.profile),
+                "packages": packages,
+            })
+        })
+        .collect();
+    let limits = &plan.limits;
+    let canonical = json!({
+        "parmentier": 1,
+        "limits": {
+            "archive_member": limits.archive_member.0,
+            "archive_total": limits.archive_total.0,
+            "hook_memory": limits.hook_memory.0,
+            "hook_ticks": limits.hook_ticks,
+        },
+        "targets": targets,
+    });
+    Sha256::of(canonical.to_string().as_bytes())
+}

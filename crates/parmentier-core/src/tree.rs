@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: 0BSD
+//! The virtual tree: every file and folder of a target, and the package that
+//! owns each. Nothing reaches disk until the tree is valid.
+use std::collections::BTreeMap;
+
+use crate::{
+    archive::FOLDER_MODE,
+    blob::{Blob, Readers},
+    profile::Profile,
+    recipe::{Collisions, Name, path::TreePath},
+};
+
+/// A file of the tree.
+#[derive(Clone, Debug)]
+pub struct Node {
+    /// The path as first written: on a profile that ignores case, a later
+    /// write to the same file keeps it.
+    pub path: TreePath,
+    pub blob: Blob,
+    pub mode: u32,
+    /// The package that placed the file, or whose hook wrote it.
+    pub owner: Name,
+}
+
+/// A folder of the tree.
+#[derive(Clone, Debug)]
+pub struct Folder {
+    pub path: TreePath,
+    pub mode: u32,
+    pub owner: Name,
+}
+
+/// The files and folders of one target, keyed by path as the profile compares them.
+#[derive(Debug)]
+pub struct Tree {
+    profile: Profile,
+    files: BTreeMap<String, Node>,
+    folders: BTreeMap<String, Folder>,
+    notices: Vec<String>,
+}
+
+impl Tree {
+    pub fn new(profile: Profile) -> Self {
+        Self {
+            profile,
+            files: BTreeMap::new(),
+            folders: BTreeMap::new(),
+            notices: Vec::new(),
+        }
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// The files, sorted as the profile compares paths.
+    pub fn files(&self) -> impl Iterator<Item = &Node> {
+        self.files.values()
+    }
+
+    /// The folders, parents before their contents.
+    pub fn folders(&self) -> impl Iterator<Item = &Folder> {
+        self.folders.values()
+    }
+
+    /// What happened that the user should know, such as a file replaced.
+    pub fn notices(&self) -> &[String] {
+        &self.notices
+    }
+
+    /// `path`, with each folder named as the tree first named it.
+    fn spelled(&self, path: &TreePath) -> TreePath {
+        let mut spelled = TreePath::default();
+        for (depth, name) in path.names().iter().enumerate() {
+            spelled = match self.folders.get(&self.profile.fold(&path.prefix(depth + 1))) {
+                Some(folder) => folder.path.clone(),
+                None => spelled.child(name),
+            };
+        }
+        spelled
+    }
+
+    /// Adds the folders holding `path`, refusing a file in the way.
+    fn parents(&mut self, path: &TreePath, owner: &Name) -> Result<(), String> {
+        for parent in path.parents() {
+            let key = self.profile.fold(&parent);
+            if let Some(file) = self.files.get(&key) {
+                return Err(format!(
+                    "{path} needs {} to be a folder, but {} placed a file there",
+                    file.path, file.owner
+                ));
+            }
+            if !self.folders.contains_key(&key) {
+                let spelled = self.spelled(&parent);
+                self.folders.insert(
+                    key,
+                    Folder {
+                        path: spelled,
+                        mode: FOLDER_MODE,
+                        owner: owner.clone(),
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds a folder, which may already exist.
+    pub fn add_folder(&mut self, path: &TreePath, owner: &Name) -> Result<(), String> {
+        if path.is_root() {
+            return Ok(());
+        }
+        self.parents(path, owner)?;
+        let key = self.profile.fold(path);
+        if let Some(file) = self.files.get(&key) {
+            return Err(format!(
+                "{path} is a folder, but {} placed a file there",
+                file.owner
+            ));
+        }
+        if !self.folders.contains_key(&key) {
+            let spelled = self.spelled(path);
+            self.folders.insert(
+                key,
+                Folder {
+                    path: spelled,
+                    mode: FOLDER_MODE,
+                    owner: owner.clone(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Adds a file, settling a clash with another package's file by `policy`.
+    /// Two files of one package at one path are always an error.
+    pub fn add_file(
+        &mut self,
+        node: Node,
+        policy: Collisions,
+        readers: &mut Readers,
+    ) -> Result<(), String> {
+        let path = node.path.clone();
+        if path.is_root() {
+            return Err("the root is a folder, not a file".into());
+        }
+        self.parents(&path, &node.owner)?;
+        let key = self.profile.fold(&path);
+        if self.folders.contains_key(&key) {
+            return Err(format!("{path} is a file, but a folder is already there"));
+        }
+        let node = Node {
+            path: self.spelled(&path),
+            ..node
+        };
+        let Some(earlier) = self.files.get(&key) else {
+            self.files.insert(key, node);
+            return Ok(());
+        };
+        if earlier.owner == node.owner {
+            return Err(format!("{} places two files at {path}", node.owner));
+        }
+        match policy {
+            Collisions::Overwrite => {
+                self.notices.push(format!(
+                    "{} replaces {}'s {}",
+                    node.owner, earlier.owner, earlier.path
+                ));
+                let kept_path = earlier.path.clone();
+                self.files.insert(
+                    key,
+                    Node {
+                        path: kept_path,
+                        ..node
+                    },
+                );
+            }
+            Collisions::KeepFirst => {
+                self.notices.push(format!(
+                    "{} keeps its {}; {}'s is left out",
+                    earlier.owner, earlier.path, node.owner
+                ));
+            }
+            Collisions::Error => {
+                let same = readers.sha256(&earlier.blob)? == readers.sha256(&node.blob)?
+                    && earlier.mode == node.mode;
+                if !same {
+                    return Err(format!(
+                        "{} and {} both place {path}, with different contents. Remove one, or set `collisions`",
+                        earlier.owner, node.owner
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks every path and size against the profile.
+    pub fn validate(&self) -> Result<(), String> {
+        for folder in self.folders.values() {
+            self.profile.check(&folder.path)?;
+        }
+        for file in self.files.values() {
+            self.profile.check(&file.path)?;
+            self.profile.check_size(&file.path, file.blob.size())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cache::Cache, recipe::Name};
+
+    fn name(text: &str) -> Name {
+        Name::try_from(text.to_owned()).unwrap()
+    }
+
+    fn node(cache: &Cache, path: &str, bytes: &[u8], owner: &str) -> Node {
+        Node {
+            path: TreePath::parse(path).unwrap(),
+            blob: cache.store_bytes(bytes, None).unwrap(),
+            mode: 0o644,
+            owner: name(owner),
+        }
+    }
+
+    fn add(tree: &mut Tree, node: Node, policy: Collisions) -> Result<(), String> {
+        tree.add_file(node, policy, &mut Readers::default())
+    }
+
+    #[test]
+    fn overwrite_and_keep_first_leave_a_notice() {
+        let cache = Cache::temporary().unwrap();
+        let mut tree = Tree::new(Profile::Posix);
+        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Overwrite).unwrap();
+        add(&mut tree, node(&cache, "/a", b"2", "two"), Collisions::Overwrite).unwrap();
+        add(&mut tree, node(&cache, "/a", b"3", "three"), Collisions::KeepFirst).unwrap();
+        let file = tree.files().next().unwrap();
+        assert_eq!(file.owner.as_str(), "two");
+        assert_eq!(tree.notices().len(), 2);
+    }
+
+    #[test]
+    fn error_allows_identical_files_only() {
+        let cache = Cache::temporary().unwrap();
+        let mut tree = Tree::new(Profile::Posix);
+        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Error).unwrap();
+        add(&mut tree, node(&cache, "/a", b"1", "two"), Collisions::Error).unwrap();
+        let error = add(&mut tree, node(&cache, "/a", b"2", "three"), Collisions::Error).unwrap_err();
+        assert!(error.contains("one and three both place /a"), "{error}");
+    }
+
+    #[test]
+    fn one_package_never_places_a_path_twice() {
+        let cache = Cache::temporary().unwrap();
+        let mut tree = Tree::new(Profile::Posix);
+        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Overwrite).unwrap();
+        let error = add(&mut tree, node(&cache, "/a", b"2", "one"), Collisions::Overwrite).unwrap_err();
+        assert!(error.contains("places two files"), "{error}");
+    }
+
+    #[test]
+    fn fat_folds_case_and_keeps_the_first_spelling() {
+        let cache = Cache::temporary().unwrap();
+        let mut tree = Tree::new(Profile::Fat32);
+        add(&mut tree, node(&cache, "/Atmosphere/a", b"1", "one"), Collisions::Error).unwrap();
+        add(&mut tree, node(&cache, "/atmosphere/B", b"2", "two"), Collisions::Error).unwrap();
+        let error = add(&mut tree, node(&cache, "/ATMOSPHERE/A", b"3", "three"), Collisions::Error)
+            .unwrap_err();
+        assert!(error.contains("both place"), "{error}");
+        let paths: Vec<String> = tree.files().map(|file| file.path.to_string()).collect();
+        assert_eq!(paths, ["/Atmosphere/a", "/Atmosphere/B"]);
+        let posix = Tree::new(Profile::Posix);
+        assert_eq!(posix.profile(), Profile::Posix);
+    }
+
+    #[test]
+    fn a_file_and_a_folder_never_share_a_path() {
+        let cache = Cache::temporary().unwrap();
+        let mut tree = Tree::new(Profile::Posix);
+        add(&mut tree, node(&cache, "/a", b"1", "one"), Collisions::Overwrite).unwrap();
+        assert!(add(&mut tree, node(&cache, "/a/b", b"2", "two"), Collisions::Overwrite).is_err());
+        tree.add_folder(&TreePath::parse("/c").unwrap(), &name("one")).unwrap();
+        assert!(add(&mut tree, node(&cache, "/c", b"2", "two"), Collisions::Overwrite).is_err());
+    }
+}

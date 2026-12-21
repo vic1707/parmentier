@@ -85,6 +85,20 @@ impl TreePath {
         self.0.iter().fold(root.to_owned(), |path, name| path.join(name))
     }
 
+    /// The path's first `count` names.
+    #[must_use]
+    pub fn prefix(&self, count: usize) -> Self {
+        Self(self.0.iter().take(count).cloned().collect())
+    }
+
+    /// `name` in this folder. `name` must be a name that `parse` accepts.
+    #[must_use]
+    pub(crate) fn child(&self, name: &str) -> Self {
+        let mut child = self.clone();
+        child.0.push(name.to_owned());
+        child
+    }
+
     /// The path without its first `count` names.
     #[must_use]
     pub fn skip(&self, count: usize) -> Self {

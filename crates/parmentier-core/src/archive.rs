@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: 0BSD
+//! The files and folders of a zip or RAR archive. Every name is checked as a
+//! path inside the tree before anything is written, links are refused, and
+//! sizes are bounded while the files are copied.
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    fs::File,
+    io::{self, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    blob::Blob,
+    cache::{Cache, Pending},
+    hash::Sha256,
+    recipe::{Limits, path::TreePath},
+};
+
+/// Why an archive is refused.
+pub(crate) type Failure = String;
+
+/// A file's mode when its archive states none.
+pub const FILE_MODE: u32 = 0o644;
+/// Every folder's mode.
+pub const FOLDER_MODE: u32 = 0o755;
+
+/// What an archive holds, sorted by path.
+#[derive(Clone, Debug, Default)]
+pub struct Listing {
+    pub files: Vec<Member>,
+    /// The folders the archive lists, including empty ones.
+    pub folders: Vec<TreePath>,
+}
+
+/// One file of an archive.
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub path: TreePath,
+    pub blob: Blob,
+    /// Permission bits: `rwx` for owner, group and others.
+    pub mode: u32,
+}
+
+impl Listing {
+    /// The file the recipe names by its path in the archive.
+    pub fn member(&self, name: &str) -> Result<&Member, Failure> {
+        let missing = || {
+            format!("the archive holds no file {name}: give its path as the archive lists it")
+        };
+        let path = TreePath::parse_member(name).map_err(|_| missing())?;
+        self.files
+            .iter()
+            .find(|member| member.path == path)
+            .ok_or_else(missing)
+    }
+
+    /// Every folder: those listed and those the files imply, sorted.
+    pub fn all_folders(&self) -> Vec<TreePath> {
+        let mut folders: Vec<TreePath> = self
+            .files
+            .iter()
+            .flat_map(|member| member.path.parents())
+            .chain(self.folders.iter().cloned())
+            .collect();
+        folders.sort();
+        folders.dedup();
+        folders
+    }
+}
+
+/// The archive formats read, told apart by their first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Format {
+    Zip,
+    /// Any RAR version, from RAR 1.3 to RAR 7.
+    Rar,
+}
+
+impl Format {
+    /// Anything that does not start as a RAR archive is read as a zip, which
+    /// may itself start with other data (a self-extracting stub).
+    fn of_file(path: &Path) -> Result<Self, Failure> {
+        let mut head = Vec::with_capacity(16);
+        File::open(path)
+            .and_then(|file| file.take(16).read_to_end(&mut head))
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        Ok(if rars::ArchiveReader::detect(&head).is_ok() {
+            Self::Rar
+        } else {
+            Self::Zip
+        })
+    }
+}
+
+const NOT_AN_ARCHIVE: &str = "expected a zip or RAR archive";
+
+/// Lists the archive in `blob`, a whole verified file.
+pub(crate) fn list(blob: &Blob, cache: &Cache, limits: &Limits) -> Result<Listing, Failure> {
+    let Blob::File { path, sha256, .. } = blob else {
+        return Err("an archive inside an archive is not read: take it with `member` first".into());
+    };
+    let mut listing = match Format::of_file(path)? {
+        Format::Zip => zip_list(path, limits)?,
+        Format::Rar => rar_list(path, *sha256, cache, limits)?,
+    };
+    listing.files.sort_by(|a, b| a.path.cmp(&b.path));
+    listing.folders.sort();
+    Ok(listing)
+}
+
+/// The paths an archive holds, checked as they are listed: each once, and at
+/// least one file. macOS metadata (`__MACOSX/`, `._*`) is left out.
+struct Names {
+    seen: BTreeMap<TreePath, bool>,
+    files: u64,
+    total: u64,
+    limits: Limits,
+}
+
+impl Names {
+    fn new(limits: &Limits) -> Self {
+        Self {
+            seen: BTreeMap::new(),
+            files: 0,
+            total: 0,
+            limits: *limits,
+        }
+    }
+
+    /// The entry's path, or `None` for macOS metadata.
+    fn add(&mut self, name: &str, folder: bool, size: u64) -> Result<Option<TreePath>, Failure> {
+        let trimmed = name.trim_end_matches(['/', '\\']);
+        let base = trimmed.rsplit(['/', '\\']).next().unwrap_or_default();
+        if trimmed == "__MACOSX" || trimmed.starts_with("__MACOSX/") || base.starts_with("._") {
+            return Ok(None);
+        }
+        let path = TreePath::parse_member(trimmed)
+            .map_err(|reason| format!("the archive holds an unsafe path {name:?}: {reason}"))?;
+        if path.is_root() {
+            return if folder {
+                Ok(None)
+            } else {
+                Err(format!("the archive holds a file without a name: {name:?}"))
+            };
+        }
+        if let Some(was_folder) = self.seen.insert(path.clone(), folder) {
+            // A folder may be listed again, as some tools do; a file may not.
+            if !(folder && was_folder) {
+                return Err(format!("the archive lists {path} twice"));
+            }
+        }
+        if !folder {
+            self.files += 1;
+            let limit = self.limits.archive_member.0;
+            if size > limit {
+                return Err(format!(
+                    "{path} unpacks to {size} bytes, more than limits.archive_member ({limit})"
+                ));
+            }
+            self.total = self.total.saturating_add(size);
+            let total = self.limits.archive_total.0;
+            if self.total > total {
+                return Err(format!(
+                    "the archive unpacks to more than limits.archive_total ({total} bytes)"
+                ));
+            }
+        }
+        Ok(Some(path))
+    }
+
+    fn finish(self) -> Result<(), Failure> {
+        if self.files == 0 {
+            return Err("the archive holds no files".into());
+        }
+        Ok(())
+    }
+}
+
+/// Unix file types, from the top bits of a mode.
+const TYPE_MASK: u32 = 0o170_000;
+const SYMLINK: u32 = 0o120_000;
+const REGULAR: u32 = 0o100_000;
+
+/// The permission bits of a Unix mode: setuid, setgid and sticky are dropped.
+fn permissions(mode: u32) -> u32 {
+    mode & 0o777
+}
+
+fn zip_list(path: &Path, limits: &Limits) -> Result<Listing, Failure> {
+    let file = File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|_| NOT_AN_ARCHIVE)?;
+    let mut names = Names::new(limits);
+    let mut listing = Listing::default();
+    for index in 0..zip.len() {
+        let entry = zip
+            .by_index_raw(index)
+            .map_err(|error| format!("cannot read the archive: {error}"))?;
+        let name = entry
+            .name()
+            .map_err(|error| format!("the archive holds a name that is not UTF-8: {error}"))?
+            .into_owned();
+        let unix = entry.unix_mode();
+        if entry.is_symlink() || unix.is_some_and(|mode| mode & TYPE_MASK == SYMLINK) {
+            return Err(format!("the archive's {name} is a link, which is refused"));
+        }
+        if entry.encrypted() {
+            return Err(format!("the archive's {name} is encrypted"));
+        }
+        let folder = entry.is_dir();
+        if !folder && (!entry.is_file() || unix.is_some_and(|mode| mode & TYPE_MASK != 0 && mode & TYPE_MASK != REGULAR)) {
+            return Err(format!("the archive's {name} is not a regular file"));
+        }
+        let size = entry.size();
+        let Some(member) = names.add(&name, folder, size)? else {
+            continue;
+        };
+        if folder {
+            listing.folders.push(member);
+        } else {
+            listing.files.push(Member {
+                path: member,
+                blob: Blob::ZipMember {
+                    archive: path.to_owned(),
+                    index,
+                    size,
+                },
+                mode: unix.map_or(FILE_MODE, permissions),
+            });
+        }
+    }
+    names.finish()?;
+    Ok(listing)
+}
+
+/// What the cache keeps of an unpacked RAR archive.
+#[derive(Deserialize, Serialize)]
+struct RarRecord {
+    files: Vec<RarFile>,
+    folders: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RarFile {
+    path: String,
+    sha256: Sha256,
+    mode: u32,
+}
+
+/// A RAR archive is unpacked into the cache: its files may depend on each
+/// other (a "solid" archive), so one cannot be read on its own.
+fn rar_list(path: &Path, sha256: Sha256, cache: &Cache, limits: &Limits) -> Result<Listing, Failure> {
+    let record_path = PathBuf::from("rar").join(format!("{}.json", sha256.hex()));
+    if let Some(listing) = cache
+        .record::<RarRecord>(&record_path)
+        .and_then(|record| from_record(&record, cache))
+    {
+        return Ok(listing);
+    }
+    let rar = rars::ArchiveReader::read_path(path).map_err(|_| NOT_AN_ARCHIVE)?;
+    let mut names = Names::new(limits);
+    let mut folders = Vec::new();
+    let mut files: BTreeMap<TreePath, ()> = BTreeMap::new();
+    for member in rar.members() {
+        let meta = &member.meta;
+        let name = rar_name(meta.name_bytes())?;
+        let unix = matches!(meta.attr_source(), rars::AttrSource::Unix);
+        if meta.is_redirection || (unix && (meta.file_attr as u32) & TYPE_MASK == SYMLINK) {
+            return Err(format!("the archive's {name} is a link, which is refused"));
+        }
+        if meta.is_encrypted {
+            return Err(format!("the archive's {name} is encrypted"));
+        }
+        if meta.is_split_before || meta.is_split_after {
+            return Err(format!(
+                "the archive's {name} spans several volumes, which are not supported"
+            ));
+        }
+        let Some(member) = names.add(&name, meta.is_directory, meta.unpacked_size)? else {
+            continue;
+        };
+        if meta.is_directory {
+            folders.push(member);
+        } else {
+            files.insert(member, ());
+        }
+    }
+    names.finish()?;
+    let unpacked = rar_unpack(&rar, &files, cache, limits)?;
+    let mut listing = Listing {
+        files: Vec::new(),
+        folders,
+    };
+    let mut record = RarRecord {
+        files: Vec::new(),
+        folders: listing.folders.iter().map(ToString::to_string).collect(),
+    };
+    for (path, (pending, mode)) in unpacked {
+        let blob = cache.store(pending, None).map_err(|error| error.to_string())?;
+        if let Blob::File { sha256, .. } = &blob {
+            record.files.push(RarFile {
+                path: path.to_string(),
+                sha256: *sha256,
+                mode,
+            });
+        }
+        listing.files.push(Member { path, blob, mode });
+    }
+    // A failure to record only costs unpacking the archive again next time.
+    let _ = cache.set_record(&record_path, &record);
+    Ok(listing)
+}
+
+fn from_record(record: &RarRecord, cache: &Cache) -> Option<Listing> {
+    let files = record
+        .files
+        .iter()
+        .map(|file| {
+            Some(Member {
+                path: TreePath::parse(&file.path).ok()?,
+                blob: cache.blob(file.sha256)?,
+                mode: file.mode,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let folders = record
+        .folders
+        .iter()
+        .map(|folder| TreePath::parse(folder).ok())
+        .collect::<Option<Vec<_>>>()?;
+    Some(Listing { files, folders })
+}
+
+/// A RAR member's path: RAR 1.3 to 4 archives made on DOS or Windows store `\`,
+/// which `TreePath::parse_member` turns into `/`.
+fn rar_name(raw: &[u8]) -> Result<String, Failure> {
+    std::str::from_utf8(raw).map(str::to_owned).map_err(|_| {
+        format!(
+            "the archive holds a name that is not UTF-8: {}",
+            raw.escape_ascii()
+        )
+    })
+}
+
+type Unpacked = BTreeMap<TreePath, (Pending, u32)>;
+
+/// Unpacks the RAR archive's `files` into pending blobs, with their modes.
+fn rar_unpack(
+    rar: &rars::Archive,
+    files: &BTreeMap<TreePath, ()>,
+    cache: &Cache,
+    limits: &Limits,
+) -> Result<Unpacked, Failure> {
+    let total = Rc::new(Cell::new(0_u64));
+    // The writers are handed to the decoder and dropped by it; each is shared
+    // so it can be taken back once everything is unpacked.
+    let mut opened: Vec<(TreePath, u32, Rc<RefCell<Limited>>)> = Vec::new();
+    let failed = |reason: String| rars::Error::from(io::Error::other(reason));
+    rar.extract_to(None, |meta| -> rars::Result<Box<dyn Write>> {
+        if meta.is_directory {
+            return Ok(Box::new(io::sink()));
+        }
+        let name = rar_name(meta.name_bytes()).map_err(failed)?;
+        let Some(path) = TreePath::parse_member(&name)
+            .ok()
+            .filter(|path| files.contains_key(path))
+        else {
+            return Ok(Box::new(io::sink()));
+        };
+        let mode = match meta.attr_source {
+            rars::AttrSource::Unix => permissions(meta.file_attr as u32),
+            _ => FILE_MODE,
+        };
+        let pending = cache.pending().map_err(|error| failed(error.to_string()))?;
+        let writer = Rc::new(RefCell::new(Limited {
+            inner: pending,
+            path: path.clone(),
+            written: 0,
+            total: Rc::clone(&total),
+            limits: *limits,
+        }));
+        opened.push((path, mode, Rc::clone(&writer)));
+        Ok(Box::new(Shared(writer)))
+    })
+    .map_err(|error| format!("cannot unpack the RAR archive: {error}"))?;
+    if opened.len() != files.len() {
+        return Err(format!(
+            "the RAR archive unpacked {} of its {} files",
+            opened.len(),
+            files.len()
+        ));
+    }
+    let mut unpacked = Unpacked::new();
+    for (path, mode, writer) in opened {
+        let Ok(writer) = Rc::try_unwrap(writer) else {
+            return Err(format!("the archive's {path} is still being unpacked"));
+        };
+        unpacked.insert(path, (writer.into_inner().inner, mode));
+    }
+    Ok(unpacked)
+}
+
+/// A writer that stops a file, or the archive in all, at its limit.
+struct Limited {
+    inner: Pending,
+    path: TreePath,
+    written: u64,
+    total: Rc<Cell<u64>>,
+    limits: Limits,
+}
+
+impl Write for Limited {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let size = buffer.len() as u64;
+        self.written += size;
+        self.total.set(self.total.get() + size);
+        if self.written > self.limits.archive_member.0 {
+            return Err(io::Error::other(format!(
+                "{} unpacks to more than limits.archive_member",
+                self.path
+            )));
+        }
+        if self.total.get() > self.limits.archive_total.0 {
+            return Err(io::Error::other(
+                "the archive unpacks to more than limits.archive_total",
+            ));
+        }
+        self.inner.write_all(buffer)?;
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// A writer the RAR decoder writes through while the archive reader keeps it.
+struct Shared<W>(Rc<RefCell<W>>);
+
+impl<W: Write> Write for Shared<W> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.borrow_mut().flush()
+    }
+}

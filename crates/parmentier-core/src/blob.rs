@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: 0BSD
+//! A file's contents, kept on disk until they are copied to the tree. Nothing
+//! is held whole in memory: a file can be larger than the machine's memory.
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{self, BufReader, Read, Write},
+    path::{Path, PathBuf},
+};
+
+use zip::ZipArchive;
+
+use crate::hash::{Hashed, Sha256};
+
+/// Where a file's bytes are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Blob {
+    /// A whole file, whose SHA-256 is known: a verified download, a local file,
+    /// inline bytes, or a file unpacked from a RAR archive.
+    File {
+        path: PathBuf,
+        size: u64,
+        sha256: Sha256,
+    },
+    /// One member of a zip archive whose SHA-256 was verified as a whole.
+    ZipMember {
+        archive: PathBuf,
+        index: usize,
+        size: u64,
+    },
+}
+
+impl Blob {
+    pub fn size(&self) -> u64 {
+        match self {
+            Self::File { size, .. } | Self::ZipMember { size, .. } => *size,
+        }
+    }
+}
+
+/// Reads blobs, keeping each zip archive open once it is read.
+#[derive(Default)]
+pub struct Readers {
+    zips: HashMap<PathBuf, ZipArchive<BufReader<File>>>,
+}
+
+impl Readers {
+    /// Copies `blob` to `out` and returns its SHA-256. A whole file must still
+    /// have the SHA-256 it was verified with, and a member the size its archive
+    /// states: a file that changed since is refused.
+    pub fn copy(&mut self, blob: &Blob, out: &mut dyn Write) -> Result<Sha256, String> {
+        let mut hashed = Hashed::new(out);
+        match blob {
+            Blob::File { path, size, sha256 } => {
+                let mut file = File::open(path).map_err(|error| failed(path, &error))?;
+                io::copy(&mut file, &mut hashed).map_err(|error| failed(path, &error))?;
+                let (_, actual, written) = hashed.finish();
+                if actual != *sha256 || written != *size {
+                    return Err(format!(
+                        "{} changed since it was verified: run `parm cache verify`",
+                        path.display()
+                    ));
+                }
+                Ok(actual)
+            }
+            Blob::ZipMember {
+                archive,
+                index,
+                size,
+            } => {
+                let zip = self.zip(archive)?;
+                let mut member = zip
+                    .by_index(*index)
+                    .map_err(|error| format!("cannot read {}: {error}", archive.display()))?;
+                io::copy(&mut (&mut member).take(size.saturating_add(1)), &mut hashed)
+                    .map_err(|error| failed(archive, &error))?;
+                let (_, actual, written) = hashed.finish();
+                if written != *size {
+                    return Err(format!(
+                        "a member of {} holds more or less than the archive states",
+                        archive.display()
+                    ));
+                }
+                Ok(actual)
+            }
+        }
+    }
+
+    /// The blob's SHA-256.
+    pub fn sha256(&mut self, blob: &Blob) -> Result<Sha256, String> {
+        match blob {
+            Blob::File { sha256, .. } => Ok(*sha256),
+            Blob::ZipMember { .. } => self.copy(blob, &mut io::sink()),
+        }
+    }
+
+    /// The blob's bytes, for small files.
+    pub fn bytes(&mut self, blob: &Blob) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        self.copy(blob, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn zip(&mut self, archive: &Path) -> Result<&mut ZipArchive<BufReader<File>>, String> {
+        if !self.zips.contains_key(archive) {
+            let file = File::open(archive).map_err(|error| failed(archive, &error))?;
+            let zip = ZipArchive::new(BufReader::new(file))
+                .map_err(|error| format!("cannot read {}: {error}", archive.display()))?;
+            self.zips.insert(archive.to_owned(), zip);
+        }
+        self.zips
+            .get_mut(archive)
+            .ok_or_else(|| format!("cannot read {}", archive.display()))
+    }
+}
+
+fn failed(path: &Path, error: &io::Error) -> String {
+    format!("cannot read {}: {error}", path.display())
+}

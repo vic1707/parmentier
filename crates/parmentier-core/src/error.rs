@@ -172,17 +172,6 @@ impl From<ErrorKind> for Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Adds a location to the error of a result.
-pub(crate) trait At<T> {
-    fn at(self, at: &Location) -> Result<T>;
-}
-
-impl<T> At<T> for Result<T> {
-    fn at(self, at: &Location) -> Result<T> {
-        self.map_err(|error| error.at(at))
-    }
-}
-
 /// Shorthands for the kinds of error built from a message.
 pub(crate) fn recipe(message: impl Into<String>) -> Error {
     ErrorKind::Recipe(message.into()).into()

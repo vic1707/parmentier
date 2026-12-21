@@ -103,6 +103,19 @@ impl Extract {
         self.0.is_empty()
     }
 
+    /// The folders files are placed in.
+    pub fn folders(&self) -> impl Iterator<Item = &DirPath> {
+        self.0.iter().map(|pair| &pair.folder)
+    }
+
+    /// A canonical form, for the build identity.
+    pub fn describe(&self) -> Vec<(String, String)> {
+        self.0
+            .iter()
+            .map(|pair| (pair.glob.clone(), pair.folder.path().to_string()))
+            .collect()
+    }
+
     pub fn glob(&self, index: usize) -> &str {
         &self.0[index].glob
     }
