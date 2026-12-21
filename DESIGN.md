@@ -117,7 +117,7 @@ a package can be:
 - one archive: `atmosphere: { github: …, unpack: / }`;
 - an archive and extra files: Atmosphère with `fusee.bin`, sys-patch with its
   `config.ini`;
-- loose files only: `emummc: { files: { /emummc/emummc.txt: { url: … } } }`,
+- loose files only: `emummc: { files: { /atmosphere/hosts/emummc.txt: { url: … } } }`,
   or wiiform's Nintendont, pinned file by file to a commit;
 - a hook only, for a change that belongs to no package.
 
@@ -337,9 +337,11 @@ has at most one hook of each kind.
 
 ### 2.7 A worked example: `examples/switch-basic.yaml`
 
-This example is shaped after a real Switch card. The hashes of the `url`
-sources are real. The `github` sources use the digests that GitHub publishes,
-so they need no `sha256`. The Renovate comments are optional.
+This example is shaped after a real Switch card. Every hash is real. A
+`github` source may leave out `sha256` when GitHub publishes a digest, but
+the example pins each one, so the card builds offline from the cache
+(`examples/switch-basic.yaml` is the M1 version, without the sphaira hook).
+The Renovate comments are optional.
 
 ```yaml
 parmentier: 1
@@ -369,7 +371,7 @@ targets:
         unpack: /
       emummc:
         files:
-          /emummc/emummc.txt:
+          /atmosphere/hosts/emummc.txt:
             url: https://nintendohomebrew.com/assets/emummc.txt
             sha256: 51c031bbde08df34bd8ebc859b9bb8b635cd406d9fb57f83f17b25b88fdc04b1
       sphaira:
@@ -396,11 +398,12 @@ targets:
       lockpick-rcm:
         # renovate: datasource=github-releases depName=sthetix/Lockpick_RCM_Pro
         github: { repo: sthetix/Lockpick_RCM_Pro, tag: 2.2.0, asset: "Lockpick_RCM_Pro-*.zip" }
-        extract: { "*.bin": /bootloader/payloads/ }
+        unpack: /
 ```
 
-M1 checks where `hekate_ipl.ini`, `emummc.txt` and `bootlogos.zip` go, and what
-the Lockpick archive holds. The paths above follow the guides they come from.
+The paths follow the guides the files come from. `emummc.txt` is a 90DNS
+hosts file, so it goes to `/atmosphere/hosts/`. `bootlogos.zip` and the
+Lockpick archive are laid out from the card's root, so both use `unpack: /`.
 
 ### 2.8 Limits
 
@@ -990,7 +993,7 @@ pub struct Location { pub target: Option<Name>, pub key: Option<&'static str>, p
 
 ```
 error: sd › hekate (line 18): the release CTCaer/hekate v6.5.6 has no asset matching hekate_ctcaer_*_Nyx_1.9.6.zip
-error: sd › emummc › /emummc/emummc.txt (line 30): the file does not match its SHA-256
+error: sd › emummc › /atmosphere/hosts/emummc.txt (line 30): the file does not match its SHA-256
        expected 51c031bbde08df34bd8ebc859b9bb8b635cd406d9fb57f83f17b25b88fdc04b1
        got      9e2c…
 error: usb › apps › nintendont (line 12): apps/nintendont/ gets no boot.dol or boot.elf
@@ -1223,6 +1226,13 @@ Answers so far. Any of them can be reopened.
 | N12 | Cache variable                    | `PARMENTIER_CACHE`. `parm` is only the command's name.                                                                                                                       |
 | —   | Recipe shape (review comment)     | A map of named packages per target, each owning its hooks. No list of entries, no target-level hooks.                                                                        |
 | —   | Licenses (review comment)         | Permissive only, checked by `cargo deny` (see [16](#16-licenses-of-dependencies)).                                                                                           |
+| M1  | Blobs when copied                 | Trusted, as the cache trusts names (5): a whole file is not hashed again when the tree is written. Zip members must hold the size their archive states.                     |
+| M1  | Folder modes                      | Every folder is `0755`, archive folders included. Only files keep their archive's permissions.                                                                               |
+| M1  | `github_file` with a branch       | The cache's "checked" record is keyed by the path and the branch, so an offline build only trusts a file checked on that branch.                                             |
+| M1  | GitHub token                      | `GITHUB_TOKEN` is sent only to URLs under the API's own URL, never to downloads.                                                                                             |
+| M1  | `ring`                            | rustls 0.23.48 deprecates `ring::default_provider` for lacking post-quantum key exchange. Kept per N7: its replacement, aws-lc-rs, is outside the license allow list.       |
+| M1  | posix on a case-blind disk        | A posix tree whose paths differ only by case cannot be written to a folder that ignores case, such as macOS's default. The build stops with an error naming the path.        |
+| M1  | Fetch errors                      | Sources are fetched four at a time. The error reported is the one the recipe names first.                                                                                    |
 
 The brief asked for hooks declared with the full source model, `with`
 parameters, and `require` of declared modules. N4 drops modules and
