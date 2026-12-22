@@ -1,0 +1,117 @@
+# parmentier
+
+parmentier builds a folder, such as an SD card's contents, from a declarative
+recipe. Every download is pinned by its SHA-256, so the same recipe always
+builds the same files. Nothing reaches the output until the whole tree is
+fetched, placed and checked.
+
+The project, its crates and its files are named `parmentier`. Its command is
+`parm`.
+
+```sh
+parm build sd.yaml -o out/        # builds every target, one folder each
+parm build sd.yaml -o card/ --target sd
+parm check sd.yaml                # no download: lists what goes where
+```
+
+## Build from a checkout
+
+Install the pinned tools, then build and test from the repository root.
+
+```sh
+mise install
+mise run build
+mise run test
+mise run ci        # everything CI runs: formatting, Clippy, tests, licenses, typos, zizmor
+```
+
+`cargo run --bin parm -- --help` runs the command. Luau, used by hooks, is
+built from source, so a C++ compiler is needed. parmentier runs on Linux and
+macOS.
+
+## A recipe
+
+```yaml
+# yaml-language-server: $schema=schema/parmentier.schema.json
+parmentier: 1
+targets:
+  sd:
+    profile: fat32                 # fat32, exfat or posix: path rules and size limits
+    collisions: error              # overwrite (default), keep_first or error
+    packages:
+      atmosphere:
+        github: { repo: Atmosphere-NX/Atmosphere, tag: 1.12.3, asset: "atmosphere-*+hbl-2.4.5+hbmenu-3.6.1.zip" }
+        sha256: 1620efbe44ac8a5544457fbfdf77f4aedb15fc24f11b8893ad0c16dc5ad52146
+        unpack: /
+      emummc:
+        files:
+          /atmosphere/hosts/emummc.txt:
+            url: https://nintendohomebrew.com/assets/emummc.txt
+            sha256: 51c031bbde08df34bd8ebc859b9bb8b635cd406d9fb57f83f17b25b88fdc04b1
+        post: tree:copy("/atmosphere/hosts/emummc.txt", "/atmosphere/hosts/sysmmc.txt")
+```
+
+A target is a tree to build. Its packages are placed in the order written.
+A package has a main source and its placement, extra `files`, and hooks.
+
+**Sources.** `path` for a local file, relative to the recipe. `url` for an
+HTTPS download, which needs `sha256`. `inline` for text, `inline_b64` and
+`inline_xz` for bytes. `github: {repo, tag, asset}` for a release asset, whose
+`asset` may be a glob. `github_file: {repo, commit, path}` for a file of a
+repository, checked against the commit. `sha256` is checked whenever it is
+given.
+
+**Placements.** `to: /file` copies the file, or one `member` of an archive.
+`unpack: /folder/` unpacks a zip or RAR archive. `extract: {glob: /folder/}`
+places the files the globs match. `folder: {from: glob, to: /folder/}`
+places one folder of the archive.
+
+**Hooks.** Small Luau scripts, in the recipe or in a file beside it.
+`transform` changes a source before it is placed, `post` edits the tree once
+every package is placed, and `check` reads the final tree and may stop the
+build. They run in a sandbox that reaches the tree only, with limits on
+memory and time.
+
+[`examples/switch-basic.yaml`](examples/switch-basic.yaml) is a full Nintendo
+Switch card. [`schema/parmentier.schema.json`](schema/parmentier.schema.json)
+lets editors check recipes as you type; `parm schema` prints it.
+
+Keys of your own, such as notes or YAML anchors, start with `x-` at the
+recipe's top level.
+
+## The cache
+
+Without `PARMENTIER_CACHE`, each build downloads into a temporary cache. Set
+it to a folder to keep downloads between builds. `parm build --offline` then
+uses the cache only. `parm cache gc` removes partial downloads and old files.
+`parm cache verify` hashes every cached file again.
+
+## Errors
+
+Errors name the target, the package and the recipe's line, and show that
+line:
+
+```
+error: /a:b: "a:b" holds ':', which FAT32 cannot store
+ --> recipe.yaml:6:7
+  |
+6 |       p: {inline: hi, to: "/a:b"}
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^ sd › p
+```
+
+`--no-snippet` shows the line number only, for a recipe decrypted by sops.
+
+## Generators
+
+A program built on `parmentier-core` can add its own target keys, such as
+`apps` for Homebrew Channel apps. See
+[docs/generators.md](docs/generators.md) and
+[`examples/apps-generator`](examples/apps-generator).
+
+## Design
+
+[DESIGN.md](DESIGN.md) holds the design and every decision behind it.
+
+## License
+
+[0BSD](LICENSE).
