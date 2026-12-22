@@ -1537,6 +1537,9 @@ Answers so far. Any of them can be reopened.
 | M2+ | wiiform integration             | On a branch of wiiform itself, its `parmentier-core` a path dependency on this checkout. wiiform takes parmentier's format: `sd:` and `usb:` are targets, with `packages:` for `bundles:`, and `apps`, `bootmii` and `rvloader` as wiiform's Generators. The 7z, Drive, `x-` keys and `github_tree` work was merged into `main` first. |
 | M2+ | Derived files                     | A Generator may plan files computed from fetched, verified inputs (`PlanCx::derived` with a `Derive` object), for wiiform's RVLoader saves, and may check the final tree as a `Place` does. The inputs' hashes and `describe()` enter the build identity; the files follow the collision policy. wiiform adds `nand.bin` and `keys.bin` itself after parmentier publishes `sd/`. |
 | M2+ | Hosts' own formats            | A host that reads targets in its own format, such as wiiform's `sd` and `usb` keys, gives them with `Recipe::from_targets`, checked as `parse_with` checks. `Target::erased` lets one recipe hold targets read with different Generators (`bootmii` only on `sd`, `rvloader` only on `usb`): after reading, the Generators' type only shapes the schema. |
+| M3  | Lockfile                          | Kept. Not everyone tracks versions with Renovate, so the lock also resolves floating versions (see M1 below). |
+| M3  | macOS litter and the archive bit  | parmentier never cleans a card on its own: no removing `._*` or `.DS_Store`, no clearing the archive bit. It writes with plain file calls, which make no `._*` files. Files it does not own are left alone. |
+| M3  | Images and zips                   | Not in M3: nothing needs them. A diff never looks inside them: it compares the tree built from the recipe (from the cache, or downloaded again) with the card. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
@@ -1547,60 +1550,97 @@ parameters, and `require` of declared modules. N4 drops modules and
 ## 20. Open questions
 
 These are for M3. Each has a suggestion: delete "Suggestion:" to agree, or
-write your own answer.
+write your own answer. Answers so far are in the [decision log](#19-decision-log).
 
-**M1. Is a lockfile still worth it?** Renovate already pins every version and
-hash in the recipe, so the lock is not needed to update anything. It would still
-save the work an online build does again each time: the GitHub API calls that
-resolve an asset's name and digest, and the checks of `github_file` and
-`github_tree` against their commit. Those calls are what hit the
-60-an-hour limit without `GITHUB_TOKEN`. With a lock, `--offline` works for
-every source.
-Suggestion: a lock that records only what the recipe does not pin: each
-asset's resolved name, URL and digest, and each checked file's git blob. No
-`latest` or version ranges: Renovate stays the way to update. `parm lock`
-writes it, and `build` refreshes it when the recipe has changed, rather than
-stopping with "run parm lock". `build --locked` stops instead, for CI.
+**M1. What the lock resolves.** It is kept for recipes that are not tracked
+with Renovate.
+Suggestion: a `github` tag may be `latest` or a version range such as `^1.12`,
+and an asset a glob, as now. The lock records what each resolved to: the tag,
+the asset's name, its URL and its SHA-256, and each `github_file` and
+`github_tree` file's git blob. `parm lock` writes what is missing and keeps the
+rest. `parm update [PACKAGE…]` resolves again, all of it or the named
+packages. `build` locks what is missing, as `parm lock`, and never moves what
+is locked; `build --locked` stops instead, for CI. Inline sources are never
+locked, so a sops-encrypted value never ends up in the lock.
 
-**M2. Where does the lock go, in what format?** `parmentier.lock` beside the
-recipe breaks when one folder holds several recipes, like
-`homelab/devices/wiis`.
-Suggestion: the recipe's name plus `.lock`, such as `settings.yml.lock`, in
-JSON with sorted keys, since only parmentier writes it.
+**M2. The lock's shape.** One `parmentier.lock` per folder, in TOML, with a
+table per recipe file and arrays inside:
 
-**M3. Several targets on one card.** The Switch recipe's `sd`, `mk8`, `bdsp`,
-`smo` and `age` all go on the same card. `build` gives each its own folder.
-Suggestion: `sync --to CARD` takes the targets to put on the card, all of them
-by default, or those named with `--target`, which may be repeated. They are
-merged into one tree. Two targets writing one path is an error, whatever their
-`collisions`. The manifest records each file's target and package. `build`
-keeps one folder per target.
+```toml
+# Written by parmentier.
+version = 1
+
+[recipe."settings.yml"]
+sha256 = "…"   # of the recipe it was made from
+
+[[recipe."settings.yml".github]]
+repo = "CTCaer/hekate"
+tag = "v6.5.6"                          # what the recipe asks
+asset = "hekate_ctcaer_*_Nyx_1.9.5.zip" # what the recipe asks
+resolved = { tag = "v6.5.6", asset = "hekate_ctcaer_6.5.6_Nyx_1.9.5.zip", url = "https://github.com/…", sha256 = "…" }
+
+[[recipe."settings.yml".github_file]]
+repo = "masagrator/FPSLocker-Warehouse"
+commit = "…"
+path = "…"
+blob = "…"
+```
+
+Entries are sorted, so a change shows as a small diff. A recipe read from
+stdin (a decrypted sops recipe) has no file name: `--lock-as settings.yml`
+names it, and without it, the build uses no lock.
+Suggestion: this shape, under `recipe.` rather than at the top level, so a
+recipe named `version` cannot clash.
+
+**M3. What a target is.** Today a target is both "one tree" and "a part of
+the recipe". The Switch recipe uses it for parts (`mk8`, `bdsp`, `smo` and
+`age` all go on the card `sd` holds), and Finder cannot merge their folders.
+wiiform uses it for media: `sd` and `usb` really are two trees. Both uses make
+sense, so the recipe should say which it means:
+
+- **A. A target names its medium:** `mk8: {on: sd, packages: …}`. It takes
+  `sd`'s profile, and its files join `sd`'s tree: `build` writes one `sd`
+  folder, and `sync` one card. Two parts writing one path is an error,
+  whatever their `collisions`. Errors and sync name the part: "mk8 ›
+  ctgp-dx". The recipe stays as flat as now.
+- **B. A target holds named parts:** `sd: {profile: fat32, packages: …, parts:
+  {mk8: {packages: …}, bdsp: …}}`. One more level of nesting, with the same
+  results as A.
+
+With either, `--without mk8` could later leave a part off, say to keep the
+4 GB CTGP-DX off a small card.
+Suggestion: A. It keeps your recipe's layout, and a target without `on` is
+exactly today's target.
 
 **M4. A card that has never been synced.** It has no manifest, so parmentier
 owns none of its files.
 Suggestion: a file already on the card that is identical to the tree's is
-adopted without a word. A different one is a conflict, unless `--adopt` is
-given. Nothing else on the card is touched.
+adopted without a word. A different one is a conflict (see M5). Nothing else on
+the card is touched.
 
-**M5. Files the console changes.** Some files are meant to be edited on the
-console after the first copy, such as a homebrew's settings. Each sync would
-report them as conflicts.
-Suggestion: a package key `sync: once`. Its files are written when missing and
-never replaced or removed afterwards. The default, `sync: always`, follows
-[18.2](#182-sync).
+**M5. When the card and the recipe disagree.** Who is right depends on the
+file, so the user decides, and a diff shows them what to decide. The manifest
+is the last state both agreed on, so each owned file is in one of these
+states:
+
+| Recipe since the manifest | Card since the manifest | `sync` |
+| --- | --- | --- |
+| changed | unchanged | replaces the file |
+| unchanged | changed | keeps the card's file, and says so |
+| changed | changed | conflict |
+| dropped | unchanged | removes the file |
+| dropped | changed | conflict |
+
+A file the recipe wants where an unowned one sits is a conflict too (M4).
+Suggestion: `parm diff RECIPE CARD` builds the tree, from the cache or by
+downloading again, and lists these states by part and package. For text files,
+`--content` shows a unified diff (the `similar` crate, Apache-2.0). `sync`
+stops on any conflict before writing anything. `--take recipe` or `--take card`
+settles every conflict one way, and `--take recipe:PATH` or `--take card:PATH`
+settles one. A file settled for the card is recorded so, and is not reported
+again until the recipe changes it.
 
 **M6. What `sync` prints and asks.** Suggestion: it prints the changes by
 package ("sphaira 1.1.4 → 1.1.5: 2 files replaced", using `x-version` when a
 package has one), then makes them, without asking. `--dry-run` only prints
-them. Conflicts stop the sync before anything is written.
-
-**M7. macOS and FAT.** Your Switch notes say a copy from macOS leaves `._`
-files and sets the archive bit on folders, which hekate then has to fix.
-Suggestion: `sync` writes with plain file calls, which create no `._` files.
-On a `fat32` target, it clears the archive bit of the folders it makes, if
-macOS lets a user do that (`chflags noarch`). That needs a test on your card
-first, so it would come last.
-
-**M8. Zip and FAT32 images.** Nothing uses them yet.
-Suggestion: leave them out of M3 until a recipe needs them. M3 is the lock,
-then `sync`.
+them.
