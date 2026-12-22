@@ -9,6 +9,7 @@ pub mod blob;
 pub mod cache;
 pub mod error;
 pub mod fetch;
+pub mod generator;
 pub mod hash;
 mod hooks;
 mod materialize;
@@ -80,12 +81,12 @@ pub struct Report {
 }
 
 /// Checks a recipe without fetching anything: parse and plan.
-pub fn check(recipe: &Recipe, base: &Path, target: Option<&str>) -> Result<Plan> {
+pub fn check<G>(recipe: &Recipe<G>, base: &Path, target: Option<&str>) -> Result<Plan> {
     plan::plan(recipe, base, target)
 }
 
 /// Builds the recipe into `output`, which must not exist.
-pub fn build(recipe: &Recipe, output: &Path, options: &Options<'_>) -> Result<Report> {
+pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Result<Report> {
     publish::check_output(output)?;
     let plan = plan::plan(recipe, options.base, options.target)?;
     let blobs = fetch::fetch(&plan, options.cache, &options.network, options.observer)?;
@@ -107,6 +108,13 @@ pub fn build(recipe: &Recipe, output: &Path, options: &Options<'_>) -> Result<Re
         }
         for package in &target.packages {
             hooks.check(package, &tree, &mut readers)?;
+            for placement in &package.placements {
+                if let plan::Op::Place(place) = &placement.op {
+                    place.check(&tree).map_err(|reason| {
+                        Error::from(ErrorKind::Place(reason)).at(&placement.at)
+                    })?;
+                }
+            }
         }
         tree.validate()
             .map_err(|reason| Error::from(ErrorKind::Profile(reason)).at(&at))?;

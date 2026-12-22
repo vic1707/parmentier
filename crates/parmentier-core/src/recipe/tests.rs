@@ -27,7 +27,7 @@ fn message(packages: &str) -> String {
 }
 
 fn packages(recipe: &Recipe) -> &Entries<Name, Package> {
-    &recipe.targets[0].value.packages
+    recipe.targets[0].value.packages.as_ref().unwrap()
 }
 
 #[test]
@@ -146,7 +146,9 @@ fn unknown_keys_are_named_first() {
     .unwrap_err()
     .to_string();
     assert!(
-        error.contains("line 5: unknown field `colisions`"),
+        error.contains(
+            "line 5: unknown key `colisions`: a target takes profile, collisions, packages"
+        ),
         "{error}"
     );
 }
@@ -176,7 +178,7 @@ targets: {sd: {profile: posix, x-note: hi, packages: {a: {post: x}}}}",
     )
     .unwrap_err()
     .to_string();
-    assert!(error.contains("unknown field `x-note`"), "{error}");
+    assert!(error.contains("line 2: unknown key `x-note`"), "{error}");
 }
 
 #[test]

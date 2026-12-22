@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 //! The plan: what to fetch, once each, and where every file goes. Making it
 //! reads local metadata only and opens no connection.
+use nnn::NNNewType as _;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     io::Read as _,
     path::{Path, PathBuf},
@@ -11,14 +12,15 @@ use std::{
 
 use crate::{
     error::{Location, Result, recipe},
+    generator::Place,
     hash::Sha256,
     profile::Profile,
     recipe::{
-        Collisions, Limits, Name, Recipe,
+        Collisions, Entry, Limits, Name, Recipe,
         hook::Hook,
         op::{Extract, Folder},
-        package::{self, Main, Package, Source},
-        path::{DirPath, FilePath, TreePath},
+        package::{self, Archive, Main, Package, Source},
+        path::{DirPath, FilePath, RelativePath, TreePath},
         source::{ArchivePath, GithubAsset, GithubFile, HttpsUrl, LocalPath},
     },
     sys,
@@ -132,6 +134,8 @@ pub enum Op {
     Unpack(DirPath),
     Extract(Extract),
     Folder(Folder),
+    /// A Generator's own placement.
+    Place(Arc<dyn Place>),
 }
 
 impl std::fmt::Display for Op {
@@ -150,6 +154,7 @@ impl std::fmt::Display for Op {
             Self::Folder(folder) => {
                 write!(formatter, "folder {} → {}", folder.from, folder.to)
             }
+            Self::Place(place) => write!(formatter, "place {}", place.describe()),
         }
     }
 }
@@ -164,12 +169,13 @@ impl Op {
             Self::Folder(folder) => serde_json::json!({
                 "folder": {"from": folder.from.as_str(), "to": folder.to.to_string()}
             }),
+            Self::Place(place) => serde_json::json!({"place": place.describe()}),
         }
     }
 }
 
 /// Plans `recipe`: all its targets, or only `only`. Relative paths start at `base`.
-pub fn plan(recipe: &Recipe, base: &Path, only: Option<&str>) -> Result<Plan> {
+pub fn plan<G>(recipe: &Recipe<G>, base: &Path, only: Option<&str>) -> Result<Plan> {
     let targets: Vec<_> = match only {
         None => recipe.targets.iter().collect(),
         Some(name) => {
@@ -189,26 +195,59 @@ pub fn plan(recipe: &Recipe, base: &Path, only: Option<&str>) -> Result<Plan> {
         }
     };
     let mut planner = Planner {
-        base,
+        base: base.to_owned(),
         jobs: BTreeMap::new(),
     };
     let mut planned = Vec::new();
     for target in targets {
         let at = target.pos.on(&Location::default()).target(&target.key);
+        let (profile, collisions) = (target.value.profile, target.value.collisions);
         let mut packages = Vec::new();
-        for package in target.value.packages.iter() {
-            let package_at = package.pos.on(&at).package(&package.key);
-            packages.push(planner.package(
-                &package.key,
-                &package.value,
-                target.value.profile,
-                target.value.collisions,
-                &package_at,
-            )?);
+        for package in target
+            .value
+            .packages
+            .iter()
+            .flat_map(|packages| packages.iter())
+        {
+            let at = package.pos.on(&at).package(&package.key);
+            let main = package.value.main.0.as_ref();
+            let main = main
+                .map(|main| planner.main(main, at.clone()))
+                .transpose()?;
+            let shape = Shape {
+                profile,
+                collisions,
+                root: &DirPath::ROOT,
+            };
+            packages.push(planner.package(&package.key, &package.value, main, &shape, &at)?);
+        }
+        for generated in &target.value.generated {
+            let at = generated.pos.on(&at).key(generated.settings.key());
+            let mut cx = PlanCx {
+                planner: &mut planner,
+                target: &target.key,
+                profile,
+                collisions,
+                at: at.clone(),
+            };
+            packages.extend(
+                generated
+                    .settings
+                    .plan(&mut cx)
+                    .map_err(|error| error.at(&at))?,
+            );
+        }
+        let mut names = BTreeSet::new();
+        if let Some(twice) = packages.iter().find(|package| !names.insert(&package.name)) {
+            return Err(recipe_error(format!(
+                "two packages are named {}: a target's package names differ",
+                twice.name
+            ))
+            .at(&twice.at));
         }
         planned.push(TargetPlan {
             name: target.key.clone(),
-            profile: target.value.profile,
+            profile,
             packages,
         });
     }
@@ -223,39 +262,137 @@ fn recipe_error(message: String) -> crate::Error {
     recipe(message)
 }
 
-struct Planner<'a> {
-    base: &'a Path,
+/// What a Generator may use while planning: the target, and the package
+/// planner. Nothing else: no I/O.
+pub struct PlanCx<'a> {
+    planner: &'a mut Planner,
+    target: &'a Name,
+    profile: Profile,
+    collisions: Collisions,
+    /// The Generator's key in the recipe.
+    at: Location,
+}
+
+impl PlanCx<'_> {
+    pub fn target(&self) -> &Name {
+        self.target
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// Plans one package of a [`Packages`](crate::recipe::Packages): `place`
+    /// places its main source, and its `files` go below `root`.
+    pub fn package<E>(
+        &mut self,
+        entry: &Entry<Name, Package<Archive, E, RelativePath>>,
+        place: impl Place + 'static,
+        root: &DirPath,
+    ) -> Result<PackagePlan> {
+        let at = entry.pos.on(&self.at).package(&entry.key);
+        let place: Arc<dyn Place> = Arc::new(place);
+        let main = entry.value.main.0.as_ref();
+        let main = main
+            .map(|archive| self.planner.archive(archive, place, at.clone()))
+            .transpose()?;
+        let shape = Shape {
+            profile: self.profile,
+            collisions: self.collisions,
+            root,
+        };
+        self.planner
+            .package(&entry.key, &entry.value, main, &shape, &at)
+    }
+}
+
+/// A `files` key: the path a file goes to, given the package's folder.
+trait FileKey: fmt::Display {
+    fn path(&self, root: &DirPath) -> Result<FilePath, String>;
+}
+
+impl FileKey for FilePath {
+    fn path(&self, _: &DirPath) -> Result<FilePath, String> {
+        Ok(self.clone())
+    }
+}
+
+impl FileKey for RelativePath {
+    fn path(&self, root: &DirPath) -> Result<FilePath, String> {
+        FilePath::try_new(root.join(self)).map_err(|error| error.to_string())
+    }
+}
+
+/// What a package's target gives it.
+struct Shape<'a> {
+    profile: Profile,
+    collisions: Collisions,
+    /// Where relative `files` keys start.
+    root: &'a DirPath,
+}
+
+struct Planner {
+    base: PathBuf,
     jobs: BTreeMap<JobKey, FetchJob>,
 }
 
-impl Planner<'_> {
-    fn package(
+impl Planner {
+    /// A package, its main source already planned.
+    fn package<M, E, F: FileKey>(
         &mut self,
         name: &Name,
-        package: &Package,
-        profile: Profile,
-        collisions: Collisions,
+        package: &Package<M, E, F>,
+        main: Option<Placement>,
+        shape: &Shape<'_>,
         at: &Location,
     ) -> Result<PackagePlan> {
-        let files = package.files.iter().flat_map(|files| files.iter());
-        let mut placements = Vec::new();
-        if let Some(main) = &package.main.0 {
-            placements.push(self.main(main, at.clone())?);
-        }
-        for entry in files {
+        let mut placements: Vec<Placement> = main.into_iter().collect();
+        for entry in package.files.iter().flat_map(|files| files.iter()) {
             let entry_at = entry.pos.on(at).file(&entry.key);
-            placements.push(self.file(&entry.value.0, &entry.key, entry_at)?);
+            let to = entry
+                .key
+                .path(shape.root)
+                .map_err(|reason| recipe(reason).at(&entry_at))?;
+            placements.push(self.file(&entry.value.0, &to, entry_at)?);
         }
         for placement in &placements {
-            check_paths(&placement.op, profile).map_err(|e| recipe(e).at(&placement.at))?;
+            check_paths(&placement.op, shape.profile).map_err(|e| recipe(e).at(&placement.at))?;
         }
         Ok(PackagePlan {
             name: name.clone(),
             at: at.clone(),
             placements,
-            collisions: package.collisions.unwrap_or(collisions),
+            collisions: package.collisions.unwrap_or(shape.collisions),
             post: self.hook(package.post.as_ref(), Point::Post, at)?,
             check: self.hook(package.check.as_ref(), Point::Check, at)?,
+        })
+    }
+
+    /// A Generator's archive, placed by its `place`.
+    fn archive(
+        &mut self,
+        archive: &Archive,
+        place: Arc<dyn Place>,
+        at: Location,
+    ) -> Result<Placement> {
+        let job = match archive {
+            Archive::Path { path, sha256, .. } => self.path(path, *sha256, &at)?,
+            Archive::Url { url, sha256, .. } => JobKey::Url(url.clone(), *sha256),
+            Archive::InlineB64 { inline_b64, .. } => JobKey::Bytes(inline_b64.to_vec()),
+            Archive::InlineXz { inline_xz, .. } => JobKey::Xz(inline_xz.to_vec()),
+            Archive::Github { github, sha256, .. } => JobKey::Github(github.clone(), *sha256),
+            Archive::GithubFile {
+                github_file,
+                sha256,
+                ..
+            } => JobKey::GithubFile(github_file.clone(), *sha256),
+        };
+        Ok(Placement {
+            job: self.add(job, &at),
+            member: None,
+            op: Op::Place(place),
+            transform: self.hook(archive.transform(), Point::Transform, &at)?,
+            at,
         })
     }
 
@@ -419,6 +556,8 @@ fn check_paths(op: &Op, profile: Profile) -> Result<(), String> {
         Op::Unpack(dir) => vec![&**dir],
         Op::Extract(extract) => extract.folders().map(|dir| &**dir).collect(),
         Op::Folder(folder) => vec![&*folder.to],
+        // Checked with the tree.
+        Op::Place(_) => Vec::new(),
     };
     paths.into_iter().try_for_each(|path| profile.check(path))
 }

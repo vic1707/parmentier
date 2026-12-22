@@ -132,6 +132,16 @@ impl Placer<'_> {
         }
         match &placement.op {
             Op::To(_) => Ok(()),
+            Op::Place(place) => {
+                let placed = place.place(&listing).map_err(ErrorKind::Place)?;
+                for folder in &placed.folders {
+                    self.folder(folder)?;
+                }
+                for member in placed.files {
+                    self.file(member.path, member.blob, member.mode)?;
+                }
+                Ok(())
+            }
             Op::Unpack(dir) => {
                 self.folder(dir)?;
                 for folder in &listing.folders {

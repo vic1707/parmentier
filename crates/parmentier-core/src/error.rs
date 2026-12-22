@@ -33,6 +33,12 @@ impl Location {
         self
     }
 
+    /// The Generator's key holding the package.
+    pub fn key(mut self, key: impl fmt::Display) -> Self {
+        self.key = Some(key.to_string());
+        self
+    }
+
     pub fn package(mut self, package: impl fmt::Display) -> Self {
         self.package = Some(package.to_string());
         self
@@ -120,6 +126,9 @@ pub enum ErrorKind {
     /// A hook failed, or stopped the build.
     #[error("{0}")]
     Hook(String),
+    /// A Generator's placement refused an archive or a tree.
+    #[error("{0}")]
+    Place(String),
     #[error("{0}")]
     Collision(String),
     #[error("{0}")]

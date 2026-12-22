@@ -56,6 +56,20 @@ impl TreePath {
         Self::parse_member(&text)
     }
 
+    /// Reads a file's path below a package's folder, as a recipe gives it:
+    /// without a leading `/`, and with no trailing `/`.
+    pub fn parse_relative_file(text: String) -> Result<Self, String> {
+        if text.starts_with('/') {
+            return Err(format!(
+                "{text:?} starts with /: give a path below the package's folder"
+            ));
+        }
+        if text.ends_with('/') {
+            return Err(format!("{text:?} is a folder: give a file's path"));
+        }
+        Self::parse_relative(&text).map_err(|reason| format!("{text:?} {reason}"))
+    }
+
     fn parse_relative(text: &str) -> Result<Self, String> {
         let text = text.strip_suffix('/').unwrap_or(text);
         if text.is_empty() {
@@ -160,11 +174,31 @@ impl fmt::Display for TreePath {
 )]
 pub struct FilePath(TreePath);
 
+/// A file's path below a package's folder, such as boot.dol: no leading /.
+/// Names are never empty, . or ..
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize<String>, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom<String = TreePath::parse_relative_file>, Deref),
+    validators(
+        predicate(with = |path: &TreePath| !path.is_root(), error_name = Root)
+            => "give a file's path",
+    ),
+    attrs(
+        display("{}", _0.names().join("/")),
+        schemars(extend(
+            "pattern" = "^[^/\\\\]+(/[^/\\\\]+)*$",
+            "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}
+        )),
+    ),
+)]
+pub struct RelativePath(TreePath);
+
 /// A folder in the tree, such as /switch/ or / for the root. Names are never
 /// empty, . or ..
 #[nnn(
     derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize<String>, JsonSchema, derive_more::Display),
     nnn_derive(TryFrom<String = TreePath::parse>, Deref),
+    consts(pub ROOT = TreePath(Vec::new())),
     attrs(schemars(extend(
         "pattern" = "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$",
         "not" = {"pattern": "(^|/)\\.{1,2}(/|$)"}

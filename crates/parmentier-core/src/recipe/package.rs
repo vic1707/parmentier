@@ -2,13 +2,15 @@
 //! Packages, their sources and placements, as the recipe writes them. Each
 //! variant takes only the keys that make sense for it, so a recipe that
 //! reads is one that makes sense.
+use std::fmt;
+
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{
     Collisions, Entries,
     hook::Hook,
-    keyed::{self, Implicit, Known, KnownKeys, One, Tagged},
+    keyed::{self, Implicit, Known, KnownKeys, NoKeys, One, Tagged},
     op::{Extract, Folder},
     path::{DirPath, FilePath},
     source::{ArchivePath, Base64, GithubAsset, GithubFile, HttpsUrl, LocalPath, Newline},
@@ -17,7 +19,12 @@ use crate::hash::Sha256;
 
 /// A package: a main source and its placement, extra files, and hooks.
 /// Packages are placed in the order written.
+// A Generator's packages take another main source `M`, keys of their own
+// `E`, and `files` keyed by `F`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(bound(
+    deserialize = "M: Tagged + Known, E: DeserializeOwned, F: DeserializeOwned + Ord + Clone + fmt::Display"
+))]
 #[schemars(extend(
     "unevaluatedProperties" = false,
     // It does something: see `does_something`.
@@ -28,17 +35,20 @@ use crate::hash::Sha256;
         {"required": ["check"]}
     ]}]
 ))]
-pub struct Package {
+pub struct Package<M = Main, E = NoKeys, F = FilePath> {
     /// Refuses unknown keys. First, so a typo is named before the source is
     /// read.
     #[serde(flatten)]
     #[schemars(skip)]
-    _keys: KnownKeys<Main>,
+    _keys: KnownKeys<(M, E)>,
     /// The main source, its options and its placement.
     #[serde(flatten)]
-    pub main: Implicit<Main>,
+    pub main: Implicit<M>,
+    /// The keys a Generator adds.
+    #[serde(flatten)]
+    pub keys: E,
     /// More files the package owns, by the path each is placed at.
-    pub files: Option<Entries<FilePath, One<Source>>>,
+    pub files: Option<Entries<F, One<Source>>>,
     /// A Luau hook run once every package is placed.
     pub post: Option<Hook>,
     /// A read-only Luau hook run last; error(msg) stops the build.
@@ -47,7 +57,7 @@ pub struct Package {
     pub collisions: Option<Collisions>,
 }
 
-impl Package {
+impl<M, E, F> Package<M, E, F> {
     /// Whether the package places or runs anything.
     pub fn does_something(&self) -> bool {
         self.main.0.is_some() || self.files.is_some() || self.post.is_some() || self.check.is_some()
@@ -153,8 +163,9 @@ impl Tagged for Main {
 }
 
 impl Known for Main {
-    const KEYS: &'static [&'static str] = <Self as Tagged>::KEYS;
-    const EXTENSIONS: bool = false;
+    fn knows(key: &str) -> bool {
+        <Self as Tagged>::KEYS.contains(&key)
+    }
 }
 
 impl Main {
@@ -275,6 +286,91 @@ impl Source {
             Self::Path { transform, .. }
             | Self::Url { transform, .. }
             | Self::Inline { transform, .. }
+            | Self::InlineB64 { transform, .. }
+            | Self::InlineXz { transform, .. }
+            | Self::Github { transform, .. }
+            | Self::GithubFile { transform, .. } => transform.as_ref(),
+        }
+    }
+}
+
+/// A source a Generator places with its own rule, such as an app's archive:
+/// any source but inline text, without a placement.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(untagged, transform = keyed::flattened)]
+pub enum Archive {
+    /// A local file, relative to the recipe's folder.
+    Path {
+        path: LocalPath,
+        /// Checked when given.
+        sha256: Option<Sha256>,
+        /// A Luau hook run on the archive's listing.
+        transform: Option<Hook>,
+    },
+    /// An HTTPS download, which nothing but its SHA-256 vouches for.
+    Url {
+        url: HttpsUrl,
+        sha256: Sha256,
+        transform: Option<Hook>,
+    },
+    /// The file itself, base64-encoded.
+    InlineB64 {
+        inline_b64: Base64,
+        transform: Option<Hook>,
+    },
+    /// The file xz-compressed, then base64-encoded (xz -c FILE | base64).
+    InlineXz {
+        inline_xz: Base64,
+        transform: Option<Hook>,
+    },
+    /// An asset of a tagged GitHub release.
+    Github {
+        github: GithubAsset,
+        sha256: Option<Sha256>,
+        transform: Option<Hook>,
+    },
+    /// A file of a GitHub repository at a commit, checked against the commit.
+    GithubFile {
+        github_file: GithubFile,
+        sha256: Option<Sha256>,
+        transform: Option<Hook>,
+    },
+}
+
+impl Tagged for Archive {
+    const WHAT: &'static str = "source";
+    const TAGS: &'static [&'static str] = &[
+        "path",
+        "url",
+        "inline_b64",
+        "inline_xz",
+        "github",
+        "github_file",
+    ];
+    const KEYS: &'static [&'static str] = &[
+        "path",
+        "url",
+        "inline_b64",
+        "inline_xz",
+        "github",
+        "github_file",
+        "sha256",
+        "transform",
+    ];
+}
+
+impl Known for Archive {
+    fn knows(key: &str) -> bool {
+        <Self as Tagged>::KEYS.contains(&key)
+    }
+}
+
+impl Archive {
+    pub fn transform(&self) -> Option<&Hook> {
+        match self {
+            Self::Path { transform, .. }
+            | Self::Url { transform, .. }
             | Self::InlineB64 { transform, .. }
             | Self::InlineXz { transform, .. }
             | Self::Github { transform, .. }

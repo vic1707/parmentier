@@ -30,11 +30,57 @@ pub trait Tagged: DeserializeOwned {
 
 /// The keys a [`KnownKeys`] lets through.
 pub trait Known {
-    /// The keys of the struct's other flattened fields.
-    const KEYS: &'static [&'static str];
+    /// Whether `key` belongs to one of the struct's other flattened fields.
+    fn knows(key: &str) -> bool;
     /// Whether `x-` keys are allowed, and ignored.
-    const EXTENSIONS: bool;
+    const EXTENSIONS: bool = false;
 }
+
+/// The keys of `M`, and the fields of the struct `E`.
+impl<M: Known, E: DeserializeOwned> Known for (M, E) {
+    fn knows(key: &str) -> bool {
+        M::knows(key) || fields::<E>().contains(&key)
+    }
+}
+
+/// The fields serde reads for the struct `T`. A struct with flattened fields
+/// states none.
+pub fn fields<T: DeserializeOwned>() -> &'static [&'static str] {
+    let mut fields = Fields(&[]);
+    let _: Result<T, _> = T::deserialize(&mut fields);
+    fields.0
+}
+
+/// A deserializer that only records the fields a struct asks for.
+struct Fields(&'static [&'static str]);
+
+impl<'de> Deserializer<'de> for &mut Fields {
+    type Error = de::value::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(de::Error::custom("not a struct"))
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0 = fields;
+        Err(de::Error::custom("fields recorded"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+        byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map enum
+        identifier ignored_any
+    }
+}
+
+/// No keys of a Generator's own: core packages take none.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+pub struct NoKeys {}
 
 /// One of `T`'s variants, or none when none of its keys is given. Unlike an
 /// `Option`, an error inside the value is reported, not read as `None`.
@@ -140,7 +186,7 @@ impl<'de, K: Known> Visitor<'de> for KnownKeysVisitor<K> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         while let Some(key) = map.next_key::<String>()? {
             map.next_value::<IgnoredAny>()?;
-            if K::KEYS.contains(&key.as_str()) || (K::EXTENSIONS && key.starts_with("x-")) {
+            if K::knows(&key) || (K::EXTENSIONS && key.starts_with("x-")) {
                 continue;
             }
             let hint = if K::EXTENSIONS {

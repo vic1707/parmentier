@@ -10,7 +10,7 @@ pub mod source;
 #[cfg(test)]
 mod tests;
 
-use std::{borrow::Cow, collections::BTreeSet, fmt, marker::PhantomData};
+use std::{borrow::Cow, collections::BTreeSet, fmt, marker::PhantomData, sync::Arc};
 
 use nnn::{NNNewType as _, nnn};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -18,14 +18,17 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, DeserializeOwned, MapAccess, Visitor},
 };
+use serde_json::json;
 use serde_saphyr::Spanned;
 
 use self::{
     keyed::{Known, KnownKeys},
-    package::Package,
+    package::{Archive, Package},
+    path::RelativePath,
 };
 use crate::{
     error::{Location, Result, recipe as recipe_error},
+    generator::{Generators, Planned},
     profile::Profile,
 };
 
@@ -271,13 +274,19 @@ pub struct Version(u64);
 /// A recipe: the trees to build. Keys of your own, which parmentier ignores,
 /// start with `x-`: notes, such as the firmware a card is made for, and YAML
 /// anchors to share.
+// `G` are the Generators whose keys its targets may hold.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-#[schemars(extend("patternProperties" = {"^x-": true}, "unevaluatedProperties" = false))]
-pub struct Recipe {
+#[serde(bound(deserialize = "G: Generators"))]
+#[schemars(
+    rename = "Recipe",
+    bound = "G: Generators",
+    extend("patternProperties" = {"^x-": true}, "unevaluatedProperties" = false)
+)]
+pub struct Recipe<G = ()> {
     /// `x-` keys, and the check that every other key is known.
     #[serde(flatten)]
     #[schemars(skip)]
-    _keys: KnownKeys<Recipe>,
+    _keys: KnownKeys<Recipe<G>>,
     /// The recipe format's version: 1.
     #[allow(dead_code)] // Checked while reading.
     parmentier: Version,
@@ -285,34 +294,184 @@ pub struct Recipe {
     #[serde(default)]
     pub limits: Limits,
     /// The trees to build, by name. `parm build` builds them all, or one with --target.
-    pub targets: Entries<Name, Target>,
+    pub targets: Entries<Name, Target<G>>,
 }
 
 /// A tree to build.
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Target {
+#[derive(Clone, Debug, JsonSchema)]
+#[schemars(rename = "Target", bound = "G: Generators", deny_unknown_fields)]
+pub struct Target<G = ()> {
     /// The filesystem the tree is for: its path rules and size limits.
     pub profile: Profile,
     /// What happens when two packages place the same path. Default: overwrite.
-    #[serde(default)]
+    #[schemars(default)]
     pub collisions: Collisions,
     /// The packages, by name, placed in the order written.
-    pub packages: Entries<Name, Package>,
+    #[schemars(transform = not_null)]
+    pub packages: Option<Entries<Name, Package>>,
+    // The Generators' keys, in the order written. Their packages come after
+    // `packages`.
+    #[schemars(flatten, with = "GeneratorKeys<G>")]
+    pub generated: Vec<Generated>,
+    #[schemars(skip)]
+    _generators: PhantomData<fn() -> G>,
 }
 
-impl Known for Recipe {
-    const KEYS: &'static [&'static str] = &[];
+/// An optional key's schema, which `null` does not satisfy: leaving the key
+/// out is the way to give none.
+fn not_null(schema: &mut Schema) {
+    if let Some(serde_json::Value::Array(types)) = schema.get_mut("type") {
+        types.retain(|kind| kind != "null");
+        if let [only] = types.as_slice() {
+            let only = only.clone();
+            schema.insert("type".into(), only);
+        }
+    }
+}
+
+/// A Generator's key in a target, and its settings.
+#[derive(Clone, Debug)]
+pub struct Generated {
+    pub pos: Pos,
+    pub settings: Arc<dyn Planned>,
+}
+
+/// A Generator's packages: core packages whose main source is an
+/// [`Archive`] the Generator places, with keys of its own `E`, and `files`
+/// below the package's folder.
+pub type Packages<E> = Entries<Name, Package<Archive, E, RelativePath>>;
+
+/// A target's keys: the core's, then the Generators'.
+const TARGET_KEYS: &[&str] = &["profile", "collisions", "packages"];
+
+impl<'de, G: Generators> Deserialize<'de> for Target<G> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(TargetVisitor(PhantomData))
+    }
+}
+
+struct TargetVisitor<G>(PhantomData<G>);
+
+impl<'de, G: Generators> Visitor<'de> for TargetVisitor<G> {
+    type Value = Target<G>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a target")
+    }
+
+    /// Reads each key's value straight from the recipe, so errors inside it
+    /// keep their line.
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let (mut profile, mut collisions, mut packages) = (None, None, None);
+        let mut generated = Vec::new();
+        while let Some(key) = map.next_key::<Spanned<TargetKey<G>>>()? {
+            match key.value.0.as_str() {
+                "profile" => profile = Some(map.next_value()?),
+                "collisions" => collisions = Some(map.next_value()?),
+                "packages" => packages = Some(map.next_value()?),
+                other => {
+                    // Known: `TargetKey` checked it.
+                    if let Some(settings) = G::read(other, &mut map)? {
+                        generated.push(Generated {
+                            pos: Pos::of(&key),
+                            settings,
+                        });
+                    }
+                }
+            }
+        }
+        if packages.is_none() && generated.is_empty() {
+            let keys: Vec<String> = std::iter::once("packages")
+                .chain(G::keys())
+                .map(|key| format!("`{key}`"))
+                .collect();
+            return Err(de::Error::custom(format!(
+                "the target places nothing: give {}",
+                keys.join(" or ")
+            )));
+        }
+        Ok(Target {
+            profile: profile.ok_or_else(|| de::Error::missing_field("profile"))?,
+            collisions: collisions.unwrap_or_default(),
+            packages,
+            generated,
+            _generators: PhantomData,
+        })
+    }
+}
+
+/// A target's key, refused where it is written when the target does not
+/// take it.
+struct TargetKey<G>(String, PhantomData<G>);
+
+impl<'de, G: Generators> Deserialize<'de> for TargetKey<G> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        let keys: Vec<&str> = TARGET_KEYS.iter().copied().chain(G::keys()).collect();
+        if !keys.contains(&key.as_str()) {
+            return Err(de::Error::custom(format!(
+                "unknown key `{key}`: a target takes {}",
+                keys.join(", ")
+            )));
+        }
+        Ok(Self(key, PhantomData))
+    }
+}
+
+/// The schema of the Generators' keys, flattened into a target's. A target
+/// needs `packages` or one of them.
+struct GeneratorKeys<G>(PhantomData<G>);
+
+impl<G: Generators> JsonSchema for GeneratorKeys<G> {
+    fn schema_name() -> Cow<'static, str> {
+        "GeneratorKeys".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let schemas = G::schemas(generator);
+        if schemas.is_empty() {
+            return json_schema!({"type": "object", "required": ["packages"]});
+        }
+        let required: Vec<serde_json::Value> = std::iter::once("packages")
+            .chain(schemas.iter().map(|(key, _)| *key))
+            .map(|key| json!({"required": [key]}))
+            .collect();
+        let properties: serde_json::Map<String, serde_json::Value> = schemas
+            .into_iter()
+            .map(|(key, schema)| (key.to_owned(), schema.to_value()))
+            .collect();
+        json_schema!({"type": "object", "properties": properties, "anyOf": required})
+    }
+}
+
+impl<G> Known for Recipe<G> {
+    fn knows(_: &str) -> bool {
+        false
+    }
     const EXTENSIONS: bool = true;
 }
 
 impl Recipe {
     /// Reads a recipe. Pure: no file is opened and nothing is downloaded.
     pub fn parse(text: &str) -> Result<Self> {
-        let recipe: Self = crate::yaml::parse(text)?;
+        Self::parse_with(text)
+    }
+
+    /// Reads a recipe whose targets may hold the keys of the Generators `G`.
+    pub fn parse_with<G: Generators>(text: &str) -> Result<Recipe<G>> {
+        let recipe: Recipe<G> = crate::yaml::parse(text)?;
         for target in recipe.targets.iter() {
             let at = target.pos.on(&Location::default()).target(&target.key);
-            for package in target.value.packages.iter() {
+            for package in target
+                .value
+                .packages
+                .iter()
+                .flat_map(|packages| packages.iter())
+            {
                 if !package.value.does_something() {
                     return Err(recipe_error(
                         "the package does nothing: give a source, `files`, `post` or `check`",

@@ -2,7 +2,7 @@
 //! The JSON Schema of a recipe, for editors.
 use schemars::generate::SchemaSettings;
 
-use crate::recipe::Recipe;
+use crate::{generator::Generators, recipe::Recipe};
 
 /// The recipe's JSON Schema, pretty-printed, ending with a newline.
 ///
@@ -10,8 +10,14 @@ use crate::recipe::Recipe;
 /// when building: whether a `github` asset needs `sha256`, and whether an
 /// asset glob matches exactly one asset.
 pub fn json_schema() -> String {
+    json_schema_with::<()>()
+}
+
+/// The schema of a recipe read with the Generators `G`, whose keys it adds
+/// to targets.
+pub fn json_schema_with<G: Generators>() -> String {
     let generator = SchemaSettings::draft2020_12().into_generator();
-    let schema = generator.into_root_schema_for::<Recipe>();
+    let schema = generator.into_root_schema_for::<Recipe<G>>();
     let mut text = serde_json::to_string_pretty(&schema).unwrap_or_default();
     text.push('\n');
     text
@@ -210,6 +216,8 @@ mod tests {
             ("no profile", "parmentier: 1\ntargets: {sd: {packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
             ("no targets", "parmentier: 1\ntargets: {}".to_owned()),
             ("no packages", "parmentier: 1\ntargets: {sd: {profile: posix, packages: {}}}".to_owned()),
+            ("null packages", "parmentier: 1\ntargets: {sd: {profile: posix, packages: null}}".to_owned()),
+            ("a target without packages", "parmentier: 1\ntargets: {sd: {profile: posix}}".to_owned()),
             ("unknown profile", "parmentier: 1\ntargets: {sd: {profile: ntfs, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
             ("bad limit", "parmentier: 1\nlimits: {archive_member: 8 GB}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
             ("zero limit", "parmentier: 1\nlimits: {archive_member: 0}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
