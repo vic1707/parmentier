@@ -196,7 +196,7 @@ pub enum Placement {
         /// The one file to take from the archive, by its path in the archive.
         member: Option<ArchivePath>,
     },
-    /// Unpack the whole archive (zip or RAR) into this folder; / for the root.
+    /// Unpack the whole archive (zip, RAR or 7z) into this folder; / for the root.
     Unpack { unpack: DirPath },
     /// Place the archive's files chosen by globs.
     Extract { extract: Extract },

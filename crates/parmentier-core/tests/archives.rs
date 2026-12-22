@@ -8,6 +8,10 @@ mod support;
 use std::io::{Cursor, Write};
 
 use rars::{ArchiveVersion, Builder};
+use sevenz_rust2::{
+    ArchiveEntry, ArchiveWriter, EncoderMethod, Password, SourceReader,
+    encoder_options::AesEncoderOptions,
+};
 use support::{Workspace, files, snapshot, zip};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -255,7 +259,10 @@ fn an_archive_holds_files() {
     assert!(error.contains("holds no files"), "{error}");
     work.file("b.zip", b"not an archive");
     let error = work.fails("posix", "b: {path: b.zip, unpack: /}");
-    assert!(error.contains("expected a zip or RAR archive"), "{error}");
+    assert!(
+        error.contains("expected a zip, RAR or 7z archive"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -310,6 +317,151 @@ fn a_member_comes_from_a_rar_or_a_zip() {
     std::fs::remove_dir_all(work.out()).unwrap();
     let error = work.fails("posix", "a: {path: a.rar, member: in/three, to: /x}");
     assert!(error.contains("holds no file in/three"), "{error}");
+}
+
+// ---- 7z ----
+
+/// 7z's flag that the top 16 bits of an entry's attributes hold a Unix mode.
+const UNIX_EXTENSION: u32 = 0x8000;
+
+/// A 7z entry: its name, its bytes (none for a folder) and its Unix mode.
+type Entry7z<'a> = (&'a str, Option<&'a [u8]>, Option<u32>);
+
+/// A 7z archive, solid: its files are compressed together.
+fn sevenz(entries: &[Entry7z<'_>]) -> Vec<u8> {
+    sevenz_with(entries, |_| {})
+}
+
+fn sevenz_with(
+    entries: &[Entry7z<'_>],
+    setup: impl FnOnce(&mut ArchiveWriter<Cursor<Vec<u8>>>),
+) -> Vec<u8> {
+    let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+    setup(&mut writer);
+    let mut files = Vec::new();
+    let mut readers = Vec::new();
+    for (name, bytes, mode) in entries {
+        let mut entry = match bytes {
+            Some(_) => ArchiveEntry::new_file(name),
+            None => ArchiveEntry::new_directory(name),
+        };
+        if let Some(mode) = mode {
+            entry.has_windows_attributes = true;
+            entry.windows_attributes |= UNIX_EXTENSION | (mode << 16);
+        }
+        match bytes {
+            Some(bytes) => {
+                files.push(entry);
+                readers.push(SourceReader::new(*bytes));
+            }
+            None => {
+                writer.push_archive_entry(entry, None::<&[u8]>).unwrap();
+            }
+        }
+    }
+    writer.push_archive_entries(files, readers).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn sevenz_archives_unpack_with_modes_and_folders() {
+    let work = Workspace::new();
+    work.file(
+        "a.7z",
+        &sevenz(&[
+            ("empty", None, Some(0o040_755)),
+            ("bin/run", Some(b"#!/bin/sh\n"), Some(0o100_755)),
+            ("dos\\file.txt", Some(b"dos"), None),
+            ("nothing", Some(b""), None),
+        ]),
+    );
+    work.build("posix", "a: {path: a.7z, unpack: /x}").unwrap();
+    let tree = snapshot(&work.out());
+    assert_eq!(tree["x/bin/run"], (Some(b"#!/bin/sh\n".to_vec()), 0o755));
+    assert_eq!(tree["x/dos/file.txt"], (Some(b"dos".to_vec()), 0o644));
+    assert_eq!(tree["x/nothing"], (Some(Vec::new()), 0o644));
+    assert_eq!(tree["x/empty"], (None, 0o755));
+    // The second build reads the unpacked files from the cache's record.
+    std::fs::remove_dir_all(work.out()).unwrap();
+    work.build("posix", "a: {path: a.7z, unpack: /x}").unwrap();
+    assert_eq!(snapshot(&work.out()), tree);
+}
+
+#[test]
+fn a_member_comes_from_a_7z() {
+    let work = Workspace::new();
+    work.file(
+        "a.7z",
+        &sevenz(&[("in/one", Some(b"7z"), None), ("in/two", Some(b"2"), None)]),
+    );
+    work.build("posix", "a: {path: a.7z, member: in/two, to: /two}")
+        .unwrap();
+    assert_eq!(files(&work.out())["two"], b"2");
+}
+
+#[test]
+fn sevenz_traversal_is_refused() {
+    let work = Workspace::new();
+    work.file("a.7z", &sevenz(&[("../evil", Some(b"x"), None)]));
+    let error = work.fails("posix", "a: {path: a.7z, unpack: /}");
+    assert!(error.contains("unsafe path"), "{error}");
+}
+
+#[test]
+fn sevenz_symlinks_are_refused() {
+    let work = Workspace::new();
+    work.file(
+        "a.7z",
+        &sevenz(&[
+            ("ok", Some(b"1"), None),
+            ("link", Some(b"/etc/passwd"), Some(0o120_777)),
+        ]),
+    );
+    let error = work.fails("posix", "a: {path: a.7z, unpack: /}");
+    assert!(
+        error.contains("link is a link, which is refused"),
+        "{error}"
+    );
+}
+
+#[test]
+fn encrypted_sevenz_archives_are_refused() {
+    let encrypted = |names: bool| {
+        sevenz_with(&[("secret", Some(b"1"), None)], |writer| {
+            writer.set_content_methods(vec![
+                AesEncoderOptions::new(Password::from("password")).into(),
+                EncoderMethod::LZMA2.into(),
+            ]);
+            writer.set_encrypt_header(names);
+        })
+    };
+    let work = Workspace::new();
+    work.file("a.7z", &encrypted(false));
+    let error = work.fails("posix", "a: {path: a.7z, unpack: /}");
+    assert!(error.contains("secret is encrypted"), "{error}");
+    let work = Workspace::new();
+    work.file("a.7z", &encrypted(true));
+    let error = work.fails("posix", "a: {path: a.7z, unpack: /}");
+    assert!(error.contains("the 7z archive is encrypted"), "{error}");
+}
+
+#[test]
+fn sevenz_limits_are_kept() {
+    let work = Workspace::new();
+    work.file(
+        "a.7z",
+        &sevenz(&[("big", Some(&[0; 100]), None), ("small", Some(b"1"), None)]),
+    );
+    let error = work
+        .build_limited("limits: {archive_member: 99}", "a: {path: a.7z, unpack: /}")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("limits.archive_member"), "{error}");
+    let error = work
+        .build_limited("limits: {archive_total: 100}", "a: {path: a.7z, unpack: /}")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("limits.archive_total"), "{error}");
 }
 
 // ---- Placements ----

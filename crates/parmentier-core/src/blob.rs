@@ -16,7 +16,7 @@ use crate::hash::{Hashed, Sha256};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Blob {
     /// A whole file, whose SHA-256 is known: a verified download, a local file,
-    /// inline bytes, or a file unpacked from a RAR archive.
+    /// inline bytes, or a file unpacked from a RAR or 7z archive.
     File {
         path: PathBuf,
         size: u64,

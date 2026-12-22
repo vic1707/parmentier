@@ -650,7 +650,7 @@
           ]
         },
         {
-          "description": "Unpack the whole archive (zip or RAR) into this folder; / for the root.",
+          "description": "Unpack the whole archive (zip, RAR or 7z) into this folder; / for the root.",
           "type": "object",
           "properties": {
             "unpack": {

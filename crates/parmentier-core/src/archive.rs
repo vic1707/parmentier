@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-//! The files and folders of a zip or RAR archive. Every name is checked as a
-//! path inside the tree before anything is written, links are refused, and
+//! The files and folders of a zip, RAR or 7z archive. Every name is checked as
+//! a path inside the tree before anything is written, links are refused, and
 //! sizes are bounded while the files are copied.
 use std::{
     cell::{Cell, RefCell},
@@ -76,11 +76,16 @@ enum Format {
     Zip,
     /// Any RAR version, from RAR 1.3 to RAR 7.
     Rar,
+    /// 7z, version 0.2 to 0.4 of the format.
+    SevenZ,
 }
 
+/// The first bytes of a 7z archive.
+const SEVENZ_SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
+
 impl Format {
-    /// Anything that does not start as a RAR archive is read as a zip, which
-    /// may itself start with other data (a self-extracting stub).
+    /// Anything that does not start as a RAR or 7z archive is read as a zip,
+    /// which may itself start with other data (a self-extracting stub).
     fn of_file(path: &Path) -> Result<Self, Failure> {
         let mut head = Vec::with_capacity(16);
         File::open(path)
@@ -88,13 +93,15 @@ impl Format {
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         Ok(if rars::ArchiveReader::detect(&head).is_ok() {
             Self::Rar
+        } else if head.starts_with(SEVENZ_SIGNATURE) {
+            Self::SevenZ
         } else {
             Self::Zip
         })
     }
 }
 
-const NOT_AN_ARCHIVE: &str = "expected a zip or RAR archive";
+const NOT_AN_ARCHIVE: &str = "expected a zip, RAR or 7z archive";
 
 /// Lists the archive in `blob`, a whole verified file.
 pub(crate) fn list(blob: &Blob, cache: &Cache, limits: &Limits) -> Result<Listing, Failure> {
@@ -104,6 +111,7 @@ pub(crate) fn list(blob: &Blob, cache: &Cache, limits: &Limits) -> Result<Listin
     let mut listing = match Format::of_file(path)? {
         Format::Zip => zip_list(path, limits)?,
         Format::Rar => rar_list(path, *sha256, cache, limits)?,
+        Format::SevenZ => sevenz_list(path, *sha256, cache, limits)?,
     };
     listing.files.sort_by(|a, b| a.path.cmp(&b.path));
     listing.folders.sort();
@@ -238,15 +246,15 @@ fn zip_list(path: &Path, limits: &Limits) -> Result<Listing, Failure> {
     Ok(listing)
 }
 
-/// What the cache keeps of an unpacked RAR archive.
+/// What the cache keeps of an unpacked RAR or 7z archive.
 #[derive(Deserialize, Serialize)]
-struct RarRecord {
-    files: Vec<RarFile>,
+struct UnpackedRecord {
+    files: Vec<UnpackedFile>,
     folders: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
-struct RarFile {
+struct UnpackedFile {
     path: String,
     sha256: Sha256,
     mode: u32,
@@ -261,10 +269,7 @@ fn rar_list(
     limits: &Limits,
 ) -> Result<Listing, Failure> {
     let record_path = PathBuf::from("rar").join(format!("{}.json", sha256.hex()));
-    if let Some(listing) = cache
-        .record::<RarRecord>(&record_path)
-        .and_then(|record| from_record(&record, cache))
-    {
+    if let Some(listing) = recorded(cache, &record_path) {
         return Ok(listing);
     }
     let rar = rars::ArchiveReader::read_path(path).map_err(|_| NOT_AN_ARCHIVE)?;
@@ -297,11 +302,29 @@ fn rar_list(
     }
     names.finish()?;
     let unpacked = rar_unpack(&rar, &files, cache, limits)?;
+    store(unpacked, folders, cache, &record_path)
+}
+
+/// The listing of an archive unpacked before, if the cache still holds it.
+fn recorded(cache: &Cache, record_path: &Path) -> Option<Listing> {
+    cache
+        .record::<UnpackedRecord>(record_path)
+        .and_then(|record| from_record(&record, cache))
+}
+
+/// Stores the files of an unpacked archive in the cache, and records them
+/// so the next build does not unpack it again.
+fn store(
+    unpacked: Unpacked,
+    folders: Vec<TreePath>,
+    cache: &Cache,
+    record_path: &Path,
+) -> Result<Listing, Failure> {
     let mut listing = Listing {
         files: Vec::new(),
         folders,
     };
-    let mut record = RarRecord {
+    let mut record = UnpackedRecord {
         files: Vec::new(),
         folders: listing.folders.iter().map(ToString::to_string).collect(),
     };
@@ -310,7 +333,7 @@ fn rar_list(
             .store(pending, None)
             .map_err(|error| error.to_string())?;
         if let Blob::File { sha256, .. } = &blob {
-            record.files.push(RarFile {
+            record.files.push(UnpackedFile {
                 path: path.to_string(),
                 sha256: *sha256,
                 mode,
@@ -319,11 +342,11 @@ fn rar_list(
         listing.files.push(Member { path, blob, mode });
     }
     // A failure to record only costs unpacking the archive again next time.
-    let _ = cache.set_record(&record_path, &record);
+    let _ = cache.set_record(record_path, &record);
     Ok(listing)
 }
 
-fn from_record(record: &RarRecord, cache: &Cache) -> Option<Listing> {
+fn from_record(record: &UnpackedRecord, cache: &Cache) -> Option<Listing> {
     let files = record
         .files
         .iter()
@@ -410,6 +433,134 @@ fn rar_unpack(
         unpacked.insert(path, (writer.into_inner().inner, mode));
     }
     Ok(unpacked)
+}
+
+/// The most memory a 7z decoder may take for its dictionary or model, in KiB:
+/// 7-Zip's largest presets use 1.5 GiB at most, and an archive asking for more
+/// is refused before anything is decoded.
+const SEVENZ_MEMORY_KIB: usize = 2 * 1024 * 1024;
+
+/// Windows' attribute for links and junctions.
+const REPARSE_POINT: u32 = 0x400;
+/// 7z's flag that the top 16 bits of the attributes hold a Unix mode.
+const UNIX_EXTENSION: u32 = 0x8000;
+
+/// The Unix mode a 7z entry records, if any.
+fn sevenz_mode(entry: &sevenz_rust2::ArchiveEntry) -> Option<u32> {
+    let attributes = entry.windows_attributes;
+    (entry.has_windows_attributes && attributes & UNIX_EXTENSION != 0).then_some(attributes >> 16)
+}
+
+/// Why the 7z reader failed, in words.
+fn sevenz_failure(error: sevenz_rust2::Error) -> Failure {
+    use sevenz_rust2::Error;
+    match error {
+        Error::BadSignature(_) => NOT_AN_ARCHIVE.into(),
+        Error::PasswordRequired | Error::MaybeBadPassword(_) => {
+            "the 7z archive is encrypted".into()
+        }
+        Error::Io(error, _) => error.to_string(),
+        Error::UnsupportedCompressionMethod(method) => {
+            format!("the 7z archive uses {method}, which is not supported")
+        }
+        Error::MaxMemLimited { actaul_kb, .. } => format!(
+            "the 7z archive needs {} MiB to decode, more than {} MiB",
+            actaul_kb / 1024,
+            SEVENZ_MEMORY_KIB / 1024
+        ),
+        other => format!("cannot read the 7z archive: {other}"),
+    }
+}
+
+/// A 7z archive is unpacked into the cache, as a RAR archive is: its files
+/// are usually compressed together (a "solid" archive).
+fn sevenz_list(
+    path: &Path,
+    sha256: Sha256,
+    cache: &Cache,
+    limits: &Limits,
+) -> Result<Listing, Failure> {
+    let record_path = PathBuf::from("7z").join(format!("{}.json", sha256.hex()));
+    if let Some(listing) = recorded(cache, &record_path) {
+        return Ok(listing);
+    }
+    let file =
+        File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let mut reader = sevenz_rust2::ArchiveReader::new_with_memory_limit(
+        BufReader::new(file),
+        sevenz_rust2::Password::empty(),
+        SEVENZ_MEMORY_KIB,
+    )
+    .map_err(sevenz_failure)?;
+    let mut names = Names::new(limits);
+    let mut folders = Vec::new();
+    let mut files: BTreeMap<TreePath, u32> = BTreeMap::new();
+    let archive = reader.archive();
+    for (index, entry) in archive.files.iter().enumerate() {
+        let name = &entry.name;
+        let mode = sevenz_mode(entry);
+        let reparse = entry.has_windows_attributes && entry.windows_attributes & REPARSE_POINT != 0;
+        if reparse || mode.is_some_and(|mode| mode & TYPE_MASK == SYMLINK) {
+            return Err(format!("the archive's {name} is a link, which is refused"));
+        }
+        if entry.is_anti_item {
+            return Err(format!(
+                "the archive's {name} marks a deletion, which is not supported"
+            ));
+        }
+        if archive.is_file_encrypted(index) {
+            return Err(format!("the archive's {name} is encrypted"));
+        }
+        let folder = entry.is_directory;
+        if !folder && mode.is_some_and(|mode| mode & TYPE_MASK != 0 && mode & TYPE_MASK != REGULAR)
+        {
+            return Err(format!("the archive's {name} is not a regular file"));
+        }
+        let Some(member) = names.add(name, folder, entry.size)? else {
+            continue;
+        };
+        if folder {
+            folders.push(member);
+        } else {
+            files.insert(member, mode.map_or(FILE_MODE, permissions));
+        }
+    }
+    names.finish()?;
+    let total = Rc::new(Cell::new(0_u64));
+    let mut unpacked = Unpacked::new();
+    // Every entry is read in order: in a solid archive, one depends on those before it.
+    reader
+        .for_each_entries(|entry, data| {
+            if entry.is_directory {
+                return Ok(true);
+            }
+            let Some((path, mode)) = TreePath::parse_member(&entry.name)
+                .ok()
+                .and_then(|path| files.get_key_value(&path))
+            else {
+                // macOS metadata, which is left out; the reader skips its bytes.
+                return Ok(true);
+            };
+            let mut writer = Limited {
+                inner: cache.pending().map_err(io::Error::other)?,
+                path: path.clone(),
+                written: 0,
+                total: Rc::clone(&total),
+                limits: *limits,
+            };
+            io::copy(data, &mut writer)?;
+            unpacked.insert(path.clone(), (writer.inner, *mode));
+            Ok(true)
+        })
+        .map_err(sevenz_failure)?;
+    if unpacked.len() != files.len() {
+        return Err(format!(
+            "the 7z archive unpacked {} of its {} files",
+            unpacked.len(),
+            files.len()
+        ));
+    }
+    store(unpacked, folders, cache, &record_path)
 }
 
 /// A writer that stops a file, or the archive in all, at its limit.

@@ -139,8 +139,8 @@ the ownership manifest that `sync` uses.
 
 A main source always names its placement, even `unpack: /`. Nothing is
 implied. A placement that needs an archive, used on a file that is not one,
-stops the build: "package fusee: fusee.bin is not a zip or RAR archive: use
-`to`".
+stops the build: "package fusee: fusee.bin is not a zip, RAR or 7z archive:
+use `to`".
 
 ### 2.4 Sources
 
@@ -325,7 +325,7 @@ pplus-app:
   folder: { from: "*/apps/project+", to: /apps/project+/ }
 ```
 
-`unpack`, `extract` and `folder` need an archive: a zip or a RAR. An `inline`
+`unpack`, `extract` and `folder` need an archive: a zip, a RAR or a 7z. An `inline`
 main source, or one with `member`, only takes `to`, and needs it.
 
 ### 2.6 Hooks in the recipe
@@ -734,9 +734,9 @@ parmentier-core, `apps`, `bootmii` and `rvloader` become wiiform's Generators.
 
 ## 6. Archives
 
-parmentier reads zip and RAR archives (RAR 1.3 to 7), told apart by their first
-bytes, as wiiform's `archive.rs` does. A zip may start with a self-extracting
-stub.
+parmentier reads zip, RAR (1.3 to 7) and 7z archives, told apart by their first
+bytes, as wiiform's `archive.rs` does for zip and RAR. A zip may start with a
+self-extracting stub.
 
 Kept from wiiform:
 
@@ -764,8 +764,18 @@ New:
   `atmosphere/flags/`, so the tree matches the archive. `extract` and `folder`
   keep the empty folders under what they select. A recipe cannot make an empty
   folder by itself. Generators and hooks can.
-- **Modes**: a member's permission bits are kept, from the zip's or RAR's Unix
-  mode (see [9.2](#92-determinism)).
+- **Modes**: a member's permission bits are kept, from the zip's, RAR's or 7z's
+  Unix mode (see [9.2](#92-determinism)).
+- **7z** (new, not in wiiform): read with `sevenz-rust2`, and unpacked into the
+  cache as a solid RAR is, since a 7z's files are usually compressed together.
+  The same checks apply: names are `TreePath`s, a link (a Unix link mode, or
+  Windows' reparse-point attribute) is refused, encrypted files or names are
+  refused, and sizes are counted while copying. Anti-items, the marks of a
+  deletion in an update archive, are refused. A decoder may take at most 2 GiB
+  for its dictionary: 7-Zip's largest presets take 1.5 GiB. Supported methods:
+  LZMA, LZMA2, PPMd, Deflate, and the BCJ and delta filters. BZip2 is
+  left out: its crate is under the bzip2-1.0.6 license, which `deny.toml` does
+  not allow, and 7-Zip rarely uses it.
 - Two files of one archive placed at one path, such as two `extract` globs
   mapping onto the same file, are always an error, whatever the collision
   policy. One package contradicting itself is a recipe mistake.
@@ -1226,7 +1236,7 @@ lines (see [12](#12-errors)).
 
 The brief's set, as wiiform uses them: `reqwest` (blocking, rustls), `zip`,
 `rars`, `globset`, `schemars`, `serde`, `serde-saphyr`, `serde_json`, `sha2`,
-`sha1`, `lzma-rust2`, `base64`, `hex`. Also `mlua` (`luau`, `serde`),
+`sha1`, `lzma-rust2`, `base64`, `hex`. Also `mlua` (`luau`, `serde`), `sevenz-rust2`,
 `thiserror` in the core, and `clap` and `anyhow` in the CLI.
 
 Added, and why:
@@ -1239,11 +1249,13 @@ Added, and why:
 | `unicode-normalization` | NFC comparison of paths on `fat32` and `exfat`.                                                                            |
 | `nnn`                 | Checked newtypes: the validators, their messages, the conversions and the derives in one place (see [3.1](#31-exact-types)). |
 | `derive_more`         | `Display` for newtypes, so none is written by hand.                                                                          |
+| `sevenz-rust2`        | 7z archives, pure Rust. `aes256` is on only so an encrypted archive is named as such; it is refused, never decrypted.       |
 | `semver`              | M3 only: tag ranges in the lockfile. wiiform uses it.                                                                        |
 
 For tests only: `jsonschema` (the agreement test), `rcgen` and `rustls` (the
 local HTTPS server and its certificate), `zip` with writing and `rars` with
-`write` (fixture archives built in code), `tempfile`.
+`write`, and `sevenz-rust2` with `compress` (fixture archives built in code),
+`tempfile`.
 
 wiiform also uses `libc` for `O_NONBLOCK`. rustix replaces it.
 
@@ -1270,6 +1282,7 @@ that fails it is either replaced or added to this document with its reason.
 | ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------- |
 | rars 0.13                    | Apache-2.0                                      |                                                                      |
 | lzma-rust2 0.26              | Apache-2.0                                      |                                                                      |
+| sevenz-rust2 0.29, ppmd-rust, aes, cbc | Apache-2.0, or MIT/Apache-2.0                   | Checked with `cargo deny` when added                                 |
 | zip 9                        | MIT                                             |                                                                      |
 | globset 0.4                  | Unlicense OR MIT                                |                                                                      |
 | serde-saphyr 3               | MIT OR Apache-2.0                               |                                                                      |
@@ -1454,6 +1467,7 @@ Answers so far. Any of them can be reopened.
 | M2  | Hook writes                       | A hook's writes belong to its package. Its own files are replaced; another package's go through the policy. `remove` takes any file or folder.                            |
 | M2  | INI                               | Sections and `key=value` only, in order; duplicates refused; comments dropped. hekate's `{caption}` menu lines are not read: a recipe that needs them writes the whole file. |
 | M2  | Schema names                      | A Generator's package is named after its keys type, which the Generator renames: `App` for `apps`.                                                                        |
+| M2+ | 7z archives                       | Read with `sevenz-rust2` and unpacked into the cache, as solid RARs are, with RAR's checks. For mods that ship only as .7z, such as CHAO5. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 

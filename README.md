@@ -62,7 +62,7 @@ repository, checked against the commit. `sha256` is checked whenever it is
 given.
 
 **Placements.** `to: /file` copies the file, or one `member` of an archive.
-`unpack: /folder/` unpacks a zip or RAR archive. `extract: {glob: /folder/}`
+`unpack: /folder/` unpacks a zip, RAR or 7z archive. `extract: {glob: /folder/}`
 places the files the globs match. `folder: {from: glob, to: /folder/}`
 places one folder of the archive.
 

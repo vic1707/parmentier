@@ -7,3 +7,5 @@ extend-ignore-re = ["[A-Za-z0-9+/]{20,}={0,2}"]
 parm = "parm"
 # A deliberate typo: tests check that an unknown key is refused.
 colisions = "colisions"
+# sevenz-rust2's own field name, in `Error::MaxMemLimited`.
+actaul = "actaul"
