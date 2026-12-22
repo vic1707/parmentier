@@ -213,6 +213,7 @@ fn builds_offline_from_the_cache() {
             "atmosphere/contents/420000000000000B/flags/boot2.flag",
             "atmosphere/contents/420000000000000B/toolbox.json",
             "atmosphere/hosts/emummc.txt",
+            "atmosphere/hosts/sysmmc.txt",
             "atmosphere/package3",
             "atmosphere/stratosphere.romfs",
             "bootloader/hekate_ipl.ini",
@@ -260,6 +261,11 @@ fn builds_offline_from_the_cache() {
     assert_eq!(tree["switch/.overlays/run.sh"].1, 0o755);
     assert_eq!(tree["hbmenu.nro"].1, 0o644);
     assert_eq!(tree["bootloader/hekate_ipl.ini"].1, 0o644);
+    // emummc's post hook copied its hosts file.
+    assert_eq!(
+        tree["atmosphere/hosts/sysmmc.txt"],
+        tree["atmosphere/hosts/emummc.txt"]
+    );
     assert_eq!(
         fs::metadata(&out).unwrap().permissions().mode() & 0o777,
         0o755

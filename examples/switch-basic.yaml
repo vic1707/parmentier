@@ -18,6 +18,11 @@ targets:
           /bootloader/payloads/fusee.bin:
             github: { repo: Atmosphere-NX/Atmosphere, tag: 1.12.3, asset: fusee.bin }
             sha256: db98505aa13e53f84db5e32f1c5be6fe14172ac2604f2a88102da685cf565f7a
+        # Stops the build if the card could not boot Atmosphère.
+        check: |
+          for _, path in ipairs({"/atmosphere/package3", "/bootloader/payloads/fusee.bin"}) do
+            if not tree:exists(path) then error(path .. " is missing", 0) end
+          end
       hekate:
         # renovate: datasource=github-releases depName=CTCaer/hekate
         github: { repo: CTCaer/hekate, tag: v6.5.6, asset: "hekate_ctcaer_*_Nyx_1.9.5.zip" }
@@ -37,6 +42,8 @@ targets:
           /atmosphere/hosts/emummc.txt:
             url: https://nintendohomebrew.com/assets/emummc.txt
             sha256: 51c031bbde08df34bd8ebc859b9bb8b635cd406d9fb57f83f17b25b88fdc04b1
+        # The same rules for sysMMC.
+        post: tree:copy("/atmosphere/hosts/emummc.txt", "/atmosphere/hosts/sysmmc.txt")
       lockpick-rcm:
         # renovate: datasource=github-releases depName=sthetix/Lockpick_RCM_Pro
         github: { repo: sthetix/Lockpick_RCM_Pro, tag: 2.2.0, asset: "Lockpick_RCM_Pro-*.zip" }
