@@ -170,7 +170,7 @@ impl<'de, T: Tagged> Visitor<'de> for ImplicitVisitor<T> {
 /// any other flattened field is read. Its schema is the struct's
 /// `unevaluatedProperties`.
 #[derive(Clone, Debug, Default)]
-pub struct KnownKeys<K>(PhantomData<K>);
+pub struct KnownKeys<K>(pub(crate) PhantomData<K>);
 
 impl<'de, K: Known> Deserialize<'de> for KnownKeys<K> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

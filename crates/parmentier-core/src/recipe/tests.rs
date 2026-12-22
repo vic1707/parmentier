@@ -267,3 +267,28 @@ fn hooks_read_as_text_or_path() {
         "{error}"
     );
 }
+
+#[test]
+fn hosts_give_targets_they_read_themselves() {
+    let target = |text: &str| Entry {
+        key: Name::try_from("sd".to_owned()).unwrap(),
+        pos: Pos { line: 3, column: 1 },
+        value: crate::yaml::parse::<Target>(text).unwrap(),
+    };
+    let recipe = Recipe::<()>::from_targets(
+        vec![target(
+            "profile: fat32\npackages:\n  a: {inline: x, to: /a.txt}\n",
+        )],
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(recipe.targets.len(), 1);
+    let error = Recipe::<()>::from_targets(Vec::new(), Limits::default()).unwrap_err();
+    assert_eq!(error.to_string(), "give at least one entry");
+    let error = Recipe::<()>::from_targets(
+        vec![target("profile: fat32\npackages:\n  a: {}\n")],
+        Limits::default(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().starts_with("sd › a (line 3)"), "{error}");
+}

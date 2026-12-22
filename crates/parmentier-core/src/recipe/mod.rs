@@ -472,7 +472,27 @@ impl Recipe {
 
     /// Reads a recipe whose targets may hold the keys of the Generators `G`.
     pub fn parse_with<G: Generators>(text: &str) -> Result<Recipe<G>> {
-        let recipe: Recipe<G> = crate::yaml::parse(text)?;
+        crate::yaml::parse::<Recipe<G>>(text)?.checked()
+    }
+}
+
+impl<G: Generators> Recipe<G> {
+    /// A recipe of targets a host read in its own format, such as wiiform's
+    /// `sd` and `usb` keys. Checked as [`Recipe::parse_with`] checks.
+    pub fn from_targets(targets: Vec<Entry<Name, Target<G>>>, limits: Limits) -> Result<Self> {
+        let targets = Entries::try_new(targets).map_err(|error| recipe_error(error.to_string()))?;
+        Self {
+            _keys: KnownKeys(PhantomData),
+            parmentier: Version::try_new(1).map_err(|error| recipe_error(error.to_string()))?,
+            limits,
+            targets,
+        }
+        .checked()
+    }
+
+    /// Refuses a package that does nothing.
+    fn checked(self) -> Result<Self> {
+        let recipe = self;
         for target in recipe.targets.iter() {
             let at = target.pos.on(&Location::default()).target(&target.key);
             for package in target
