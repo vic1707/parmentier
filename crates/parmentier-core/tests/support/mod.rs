@@ -43,6 +43,10 @@ impl Observer for Notices {
     fn notice(&self, message: &str) {
         self.0.lock().unwrap().push(message.to_owned());
     }
+
+    fn info(&self, message: &str) {
+        self.0.lock().unwrap().push(format!("info: {message}"));
+    }
 }
 
 /// A folder holding fixtures and the recipe's outputs.

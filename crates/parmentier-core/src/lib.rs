@@ -10,6 +10,7 @@ pub mod cache;
 pub mod error;
 pub mod fetch;
 pub mod hash;
+mod hooks;
 mod materialize;
 mod place;
 pub mod plan;
@@ -46,8 +47,11 @@ pub use self::{
 pub trait Observer: Sync {
     /// Something under way, such as a download.
     fn progress(&self, _message: &str) {}
-    /// Something the user should know, such as a file replaced by another package's.
+    /// Something the user should know, such as a file replaced by another
+    /// package's, or a hook's `log.warn`.
     fn notice(&self, _message: &str) {}
+    /// A hook's `log.info` or `print`.
+    fn info(&self, _message: &str) {}
 }
 
 /// An observer that ignores everything.
@@ -84,29 +88,26 @@ pub fn check(recipe: &Recipe, base: &Path, target: Option<&str>) -> Result<Plan>
 pub fn build(recipe: &Recipe, output: &Path, options: &Options<'_>) -> Result<Report> {
     publish::check_output(output)?;
     let plan = plan::plan(recipe, options.base, options.target)?;
-    let hooked = plan
-        .targets
-        .iter()
-        .flat_map(|target| &target.packages)
-        .any(|package| {
-            package.post.is_some()
-                || package.check.is_some()
-                || package
-                    .placements
-                    .iter()
-                    .any(|placement| placement.transform.is_some())
-        });
-    if hooked {
-        return Err(error::recipe("this parmentier cannot run hooks yet"));
-    }
     let blobs = fetch::fetch(&plan, options.cache, &options.network, options.observer)?;
     let identity = identity(&plan, &blobs);
     let mut readers = Readers::default();
     let mut archives = place::Archives::new(options.cache, &plan.limits, &blobs);
+    let hooks = hooks::Hooks {
+        cache: options.cache,
+        limits: &plan.limits,
+        observer: options.observer,
+        identity,
+    };
     let mut trees = Vec::new();
     for target in &plan.targets {
         let at = Location::default().target(&target.name);
-        let tree = place::place(target, &mut archives, &mut readers)?;
+        let mut tree = place::place(target, &mut archives, &mut readers, &hooks)?;
+        for package in &target.packages {
+            hooks.post(package, &mut tree, &mut readers)?;
+        }
+        for package in &target.packages {
+            hooks.check(package, &tree, &mut readers)?;
+        }
         tree.validate()
             .map_err(|reason| Error::from(ErrorKind::Profile(reason)).at(&at))?;
         for notice in tree.notices() {

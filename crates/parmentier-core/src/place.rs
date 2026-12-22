@@ -7,6 +7,7 @@ use crate::{
     blob::{Blob, Readers},
     cache::Cache,
     error::{ErrorKind, Result},
+    hooks::Hooks,
     plan::{JobKey, Op, Placement, TargetPlan},
     recipe::{Limits, Name, op::Extracted, path::TreePath},
     tree::{Node, Tree},
@@ -58,6 +59,7 @@ pub(crate) fn place(
     target: &TargetPlan,
     archives: &mut Archives<'_>,
     readers: &mut Readers,
+    hooks: &Hooks<'_>,
 ) -> Result<Tree> {
     let mut tree = Tree::new(target.profile);
     for package in &target.packages {
@@ -67,6 +69,7 @@ pub(crate) fn place(
                 owner: &package.name,
                 policy: package.collisions,
                 readers,
+                hooks,
             };
             placer
                 .placement(placement, archives)
@@ -81,6 +84,7 @@ struct Placer<'a> {
     owner: &'a Name,
     policy: crate::recipe::Collisions,
     readers: &'a mut Readers,
+    hooks: &'a Hooks<'a>,
 }
 
 impl Placer<'_> {
@@ -114,9 +118,18 @@ impl Placer<'_> {
                     (found.blob.clone(), found.mode)
                 }
             };
+            let blob = match &placement.transform {
+                Some(hook) => self
+                    .hooks
+                    .transform(hook, &blob, self.readers, &placement.at)?,
+                None => blob,
+            };
             return self.file(TreePath::clone(path), blob, mode);
         }
-        let listing = archives.listing(&placement.job)?.clone();
+        let mut listing = archives.listing(&placement.job)?.clone();
+        if let Some(hook) = &placement.transform {
+            listing = self.hooks.filter(hook, listing, &placement.at)?;
+        }
         match &placement.op {
             Op::To(_) => Ok(()),
             Op::Unpack(dir) => {

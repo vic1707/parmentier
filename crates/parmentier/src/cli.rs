@@ -82,7 +82,7 @@ enum CacheCommand {
     Verify,
 }
 
-/// Prints progress and notices to stderr.
+/// Prints progress, notices and hook logs to stderr.
 struct Printer;
 
 impl Observer for Printer {
@@ -92,6 +92,10 @@ impl Observer for Printer {
 
     fn notice(&self, message: &str) {
         eprintln!("note: {message}");
+    }
+
+    fn info(&self, message: &str) {
+        eprintln!("{message}");
     }
 }
 
