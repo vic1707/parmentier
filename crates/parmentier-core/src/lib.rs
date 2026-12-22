@@ -182,11 +182,18 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
 }
 
 /// Resolves the GitHub sources of every target of the recipe, fetching
-/// them into the cache, and gives the recipe's whole lock. `options.lock`
+/// them into the cache (and nothing else), and gives the recipe's whole lock. `options.lock`
 /// is the lock so far, kept but for what `refresh` names; `options.target`
 /// is ignored.
 pub fn lock<G>(recipe: &Recipe<G>, options: &Options<'_>, refresh: &Refresh<'_>) -> Result<Locked> {
-    let plan = plan::plan(recipe, options.base, None)?;
+    let mut plan = plan::plan(recipe, options.base, None)?;
+    // Other sources pin themselves: the lock needs none of their bytes.
+    plan.jobs.retain(|job, _| {
+        matches!(
+            job,
+            JobKey::Github(..) | JobKey::GithubFile(..) | JobKey::GithubTree(_)
+        )
+    });
     let mut kept = options
         .lock
         .map(|lock| lock.locked.clone())

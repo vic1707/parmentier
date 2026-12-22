@@ -861,6 +861,12 @@ fn locking_keeps_what_it_can_and_drops_what_the_recipe_left() {
         parmentier_core::lock(&work.recipe(packages), &options, refresh)
     };
     let none = unlocked();
+    // A pinned source is not fetched: its file is missing, and that is fine.
+    let both = format!(
+        "{both}\nc: {{url: '{}', sha256: {}, to: /c}}",
+        server.url("/c"),
+        sha256(b"c")
+    );
     let full = lock(&both, &none, &Refresh::Missing).unwrap();
     assert_eq!(none.changes(&full).len(), 2, "{:?}", none.changes(&full));
     let asked = server.requests().len();
