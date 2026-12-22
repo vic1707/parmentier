@@ -33,7 +33,7 @@ come from this revision.
 8. [Collisions and filesystem profiles](#8-collisions-and-filesystem-profiles)
 9. [Publishing and determinism](#9-publishing-and-determinism)
 10. [Hooks](#10-hooks)
-11. [The Generator trait](#11-the-generator-trait)
+11. [Generators](#11-generators)
 12. [Errors](#12-errors)
 13. [Command line](#13-command-line)
 14. [Security summary](#14-security-summary)
@@ -347,6 +347,9 @@ post: |
 transform: { path: hooks/patch.luau }
 ```
 
+A `transform` gets its input as the script's arguments, `...`, and returns
+its result (see [10.1](#101-hook-points)).
+
 Hooks are a last resort, kept small on purpose (N4, N11). There are no shared
 modules, no `require`, no parameters, and no remote scripts. A hook is one
 script, read whole, and what it does is visible from the recipe. A package
@@ -576,8 +579,9 @@ wiiform recipes already use. Two tests guard it:
   parser and the `jsonschema` validator. Both must agree on every recipe. Each
   refused recipe says which rule it tests.
 
-With Generators registered, the schema is generated at run time from the
-`Registry`. Each Generator adds its key's fragment to the target.
+With Generators, the host prints `schema::json_schema_with::<G>()`. Each
+Generator adds its key's fragment to the target, and the target then needs
+`packages` or one of those keys.
 
 ## 4. The phase pipeline
 
@@ -591,10 +595,10 @@ YAML ──parse──▶ Recipe ──plan──▶ Plan ──fetch──▶ F
 
 | Phase       | Input → output                         | I/O                          | What it does                                                                                                                                                                                                                                                                                  |
 | ----------- | -------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| parse       | `&str`, `&Registry` → `Recipe`         | None                         | YAML to types. Every error has a line.                                                                                                                                                                                                                                                        |
-| plan        | `Recipe`, `&Context` → `Plan`          | Reads local metadata only    | Resolves relative paths. Checks that `path` sources exist and are regular files. Checks that the output does not exist. Hands Generator keys to their `Generator::plan`. Turns sources into deduplicated fetch jobs. Checks recipe paths against the profile.                                  |
-| fetch       | `&Plan` → `Fetched`                    | Network, cache               | Runs the jobs on a small pool of scoped threads. Streams every download into the cache, hashing as it copies. Checks every hash. Decompresses `inline_xz`. Runs `transform` hooks. Computes the build identity.                                                                                |
-| place       | `&Plan`, `&Fetched` → `Tree`           | Reads archives               | Lists archives. Places each package's main source, then its `files`, in package order, into a virtual tree. Applies the collision policy on every insert.                                                                                                                                       |
+| parse       | `&str`, Generators `G` → `Recipe<G>`   | None                         | YAML to types. Every error has a line.                                                                                                                                                                                                                                                        |
+| plan        | `&Recipe<G>`, base folder → `Plan`     | Reads local metadata only    | Resolves relative paths. Checks that `path` sources exist and are regular files. Checks that the output does not exist. Hands Generator keys to their `Generator::plan`. Turns sources into deduplicated fetch jobs. Checks recipe paths against the profile.                                  |
+| fetch       | `&Plan` → `Fetched`                    | Network, cache               | Runs the jobs on a small pool of scoped threads. Streams every download into the cache, hashing as it copies. Checks every hash. Decompresses `inline_xz`. Computes the build identity.                                                                                                     |
+| place       | `&Plan`, `&Fetched` → `Tree`           | Reads archives, cache        | Lists archives. Runs `transform` hooks. Places each package's main source, then its `files`, in package order, into a virtual tree. Applies the collision policy on every insert.                                                                                                              |
 | hooks       | `Tree` → `Tree`                        | Cache, for new blobs         | Runs every package's `post`, in package order. Then every `check` and every Generator `Place::check`.                                                                                                                                                                                          |
 | validate    | `&Tree`, profile → `()`                | None                         | Path rules, file versus folder conflicts, and size limits of the profile.                                                                                                                                                                                                                     |
 | materialize | `&Tree` → `Staged`                     | Writes the staging folder    | Writes the tree, in sorted order, to a staging folder beside the output.                                                                                                                                                                                                                      |
@@ -614,18 +618,20 @@ pub struct Plan {
 pub struct TargetPlan {
     pub name: Name,
     pub profile: Profile,
-    pub collisions: Collisions,
-    pub packages: Vec<PackagePlan>,             // recipe order, Generator keys where they appear
+    pub packages: Vec<PackagePlan>,             // `packages`, then each Generator key's, in recipe order
 }
 pub struct PackagePlan {
     pub name: Name,
-    pub origin: Origin,                         // recipe, or a Generator's key
+    pub at: Location,                           // the target, the Generator's key, the package, its line
     pub placements: Vec<Placement>,             // main source first, then `files` in order
-    pub post: Option<HookRef>,
-    pub check: Option<HookRef>,
     pub collisions: Collisions,                 // the package's, or the target's
+    pub post: Option<HookPlan>,
+    pub check: Option<HookPlan>,
+    pub place: Option<Arc<dyn Place>>,          // a Generator's placement, whose check runs last
 }
-pub struct Placement { pub at: Location, pub input: JobKey, pub member: Option<RepoPath>, pub transform: Option<HookRef>, pub op: Op }
+pub struct HookPlan { pub point: Point, pub name: String, pub script: Arc<str>, pub identity: Sha256 }
+pub struct Placement { pub at: Location, pub job: JobKey, pub member: Option<ArchivePath>, pub op: Op, pub transform: Option<HookPlan> }
+pub enum Op { To(FilePath), Unpack(DirPath), Extract(Extract), Folder(Folder), Place(Arc<dyn Place>) }
 pub enum JobKey { Path(PathBuf), Url(HttpsUrl, Sha256), Inline(Sha256), Github(RepoName, Tag, AssetPattern), GithubFile(RepoName, Commit, RepoPath) }
 
 pub struct Fetched { pub identity: Sha256, pub blobs: BTreeMap<JobKey, Verified> }   // Verified = Blob + its Sha256
@@ -656,7 +662,8 @@ The identity is the SHA-256 of a canonical JSON form of the plan, after fetch
 has resolved every hash. It covers each source's final hash and each
 placement, each target's profile and collision policy, the limits, and each
 hook's identity (its script's hash). The identity stands in for "the lock
-hash" until M3 adds a lockfile. It seeds `math.random`.
+hash" until M3 adds a lockfile. It seeds `math.random` in `post` and
+`check` hooks (10.3).
 
 ### 4.3 Offline builds
 
@@ -677,7 +684,7 @@ With `--offline`, every job must already be in the cache:
 
 | Module                 | Origin                                                                                                                                                                                                |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lib.rs`               | New. The public API: `parse`, `plan`, `fetch`, `build`, `check`, `schema`, `Registry`, `Context`.                                                                                                     |
+| `lib.rs`               | New. The public API: `build`, `check`, `Options`, `Observer`, and the modules below.                                                                                                                  |
 | `error.rs`             | New. `thiserror` types and `Location`.                                                                                                                                                                |
 | `yaml.rs`              | Ported from `yaml.rs`: the serde-saphyr options and budget.                                                                                                                                            |
 | `recipe/mod.rs`        | New: `Recipe`, `Target`, `Limits`.                                                                                                                                                                     |
@@ -702,10 +709,10 @@ With `--offline`, every job must already be in the cache:
 | `place/mod.rs`         | New: applies the placements.                                                                                                                                                                           |
 | `place/tree.rs`        | New: the virtual `Tree` and its owners. The collision logic is ported from `device.rs` (`Collisions`, `resolve`).                                                                                      |
 | `profile.rs`           | New. The size rule is ported from `device.rs` (`check_fat32`), the character rules from `device/card_path.rs` (`parse`).                                                                               |
-| `generator.rs`         | New, modelled on `device.rs` (`Kind`: `files`, `named_folders`, `made_folders`).                                                                                                                       |
+| `generator.rs`         | New (M2), modelled on `device.rs` (`Kind`): `Generator`, `Generators` for tuples, `Place`.                                                                                                             |
 | `hooks/mod.rs`         | New (M2): runs `transform`, `post` and `check`.                                                                                                                                                        |
 | `hooks/sandbox.rs`     | New (M2): the Luau state, its limits and globals.                                                                                                                                                      |
-| `hooks/api.rs`         | New (M2): `tree`, `log`, `sha256`.                                                                                                                                                                     |
+| `hooks/api.rs`         | New (M2): `tree`, `log`, `print`, `sha256`.                                                                                                                                                                   |
 | `hooks/codec.rs`       | New (M2): `json`, `yaml` and `ini`.                                                                                                                                                                    |
 | `materialize.rs`       | Ported from wiiform-cli `workflow.rs` (`write_tree`, `write_blob`).                                                                                                                                    |
 | `publish.rs`           | Ported from wiiform-cli `workflow.rs` (`publish`, `validate_output`).                                                                                                                                  |
@@ -887,7 +894,7 @@ Paths from archives and hooks are checked in validate.
 
 ## 10. Hooks
 
-Hooks arrive in M2. They use `mlua` 0.12 with the `luau` and `serde` features.
+Hooks use `mlua` 0.12 with the `luau` and `serde` features.
 
 ### 10.1 Hook points
 
@@ -895,7 +902,7 @@ Every hook belongs to a package or to one of its files:
 
 | Hook        | Runs                                                        | Receives                                                       | Does                                                                                                                            |
 | ----------- | ----------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `transform` | After its source is fetched and checked, before placement   | The bytes or, for an archive, the listing                      | Returns new bytes, or the names to keep                                                                                         |
+| `transform` | After its source is fetched and checked, as it is placed    | `...`: the file's bytes, or for an archive, its names          | Returns the new bytes as a string, or the names to keep as a list                                                              |
 | `post`      | After every package is placed, in package order             | A read-write `tree`                                            | Reads, writes, copies, removes, renames, sets modes. Writes onto another package's file go through the collision policy (8.1). |
 | `check`     | After every `post`, in package order                        | A read-only `tree`                                             | `error(msg)` stops the build with the package's name and `msg`                                                                  |
 
@@ -905,8 +912,26 @@ too. The brief's `post_place` is `post`. The brief's `pre_publish` was both a
 last edit and a last check. It is `check`, run after every edit, so it sees the
 final tree.
 
-A `transform` is cached by the identity of its hook and its input. The same
-input and the same hook always give the same output.
+A `transform` on a file placed `to` a path gets that file's bytes, the
+member's with `member`. On an `unpack`, `extract`, `folder` or a Generator's
+placement it gets the archive's names: files as `dir/file`, folders as
+`dir/`. It returns the names to keep; a name the archive does not hold is an
+error. Parent folders of kept files are made anyway.
+
+```yaml
+transform: return (...):gsub("autoboot=0", "autoboot=1")
+transform: |
+  local keep = {}
+  for _, name in ipairs(...) do
+    if not name:match("%.txt$") then table.insert(keep, name) end
+  end
+  return keep
+```
+
+A byte `transform` is cached by the identity of its hook and its input: the
+cache records `transforms/<hook>/<input>` → the output's SHA-256. Its seed
+depends on the same two only (10.3), so the same input and the same hook
+always give the same output, whatever the rest of the recipe.
 
 ### 10.2 What a script can use
 
@@ -915,98 +940,169 @@ Nothing else exists in a script's environment:
 - `tree:read(p)`, `tree:write(p, s)`, `tree:copy(a, b)`, `tree:remove(p)`,
   `tree:rename(a, b)`, `tree:exists(p)`, `tree:glob(pattern)`, `tree:size(p)`,
   `tree:mode(p [, m])`, `tree:owner(p)`. Every path is parsed as a `TreePath`,
-  so `..` and absolute host paths are refused. `glob` returns sorted paths.
+  so `..` is refused, and `/etc/passwd` is a path of the tree, not of the host.
+  `glob` returns the files' paths, sorted, ignoring case on FAT profiles.
+  `remove` and `rename` take files and folders. `mode` takes permission bits,
+  at most `0o777` (511: Luau has no octal literals).
   In `check`, the calls that change the tree raise an error.
   `tree:copy` copies a blob without loading it into Luau, so large files do not
   count against the memory limit. `tree:write` stores the bytes in the cache as
   a blob. Files never pass through the host filesystem by path.
-- `log.info(msg)` and `log.warn(msg)`. They go to the `Observer`, labelled
-  with the package. `print` is `log.info`.
+  What a hook writes, copies or renames belongs to its package. A hook
+  rewriting its own package's file replaces it; another package's goes
+  through the policy.
+- `log.info(...)` and `log.warn(...)`. They go to the `Observer`, labelled
+  with the package: `info` to `Observer::info`, `warn` to `Observer::notice`.
+  `print` is `log.info`.
 - `json.encode`, `json.decode`, `yaml.encode`, `yaml.decode`, `ini.encode`,
-  `ini.decode`. Encoders sort keys. The INI codec is about a hundred lines in
-  parmentier, not a dependency. It handles sections, `key=value`, `;` and `#`
-  comments, and keeps the order of decoded keys within a section.
+  `ini.decode`. Encoders sort keys. `json.encode` is pretty-printed, two
+  spaces, ending with a newline. `yaml.decode` reads with the recipe's budget.
+  The INI codec is in parmentier, not a dependency. It reads sections,
+  `key=value` lines, and whole-line `;` and `#` comments, and refuses
+  anything else, a section twice, or a key twice in a section. Keys before
+  the first section are in the section `""`. Decoded tables remember the
+  order of their sections and keys (in their metatable), so `ini.encode`
+  writes them back in that order; keys added later follow, sorted. Comments
+  are not kept.
 - `sha256(bytes)`, returning 64 lower-case hex digits.
 - The Luau standard libraries `string`, `table`, `math`, `utf8`, `buffer` and
   `bit32`. Everything else is removed: `os`, `io`, `debug`, `coroutine`,
   `loadstring`, `load`, `require`, `getfenv`, `setfenv`, `collectgarbage`,
-  `newproxy`.
+  `gcinfo`, `newproxy`. With no clock and a fixed seed, a script gives the
+  same result on every run. One exception: `tostring` of a table or function
+  shows its address, which changes between runs. Do not write it.
+
+Luau's `pairs` order over string keys does not change between processes: the
+string hash has no random seed (checked in M2).
 
 ### 10.3 Sandbox settings
 
 For every hook run:
 
-1. A new `Lua` is made with only the libraries above.
-2. `math.randomseed` is called with the first 8 bytes of
-   `SHA-256(build identity ∥ hook identity)`. Then `math.randomseed` is removed.
-3. The API above is installed.
-4. `Lua::sandbox(true)` is enabled. Globals become read-only and each script
-   gets its own environment.
+1. A new `Lua` is made with only the libraries above, and the removed globals
+   are deleted.
+2. `math.randomseed` is called with the first 4 bytes of the seed (Luau takes
+   a 32-bit seed). Then `math.randomseed` is removed. The seed is
+   `SHA-256(build identity ∥ hook identity)` for `post` and `check`, and
+   `SHA-256(input ∥ hook identity)` for a `transform`, where the input is the
+   file's SHA-256 or the SHA-256 of the archive's names.
+3. `sha256` and the codecs are installed.
+4. `Lua::sandbox(true)` is enabled. Globals and libraries become read-only and
+   the script gets its own environment.
 5. `set_memory_limit` is set to `limits.hook_memory` (256 MiB by default).
-   Going over stops the hook with "package sphaira: post hook used more than
+   Going over stops the hook with "sd › sphaira: post hook used more than
    256 MiB".
 6. An interrupt callback counts ticks. Luau calls it at function calls and loop
    back-edges, not at every instruction. Past `limits.hook_ticks`, the hook
-   stops with "package sphaira: post hook ran too long: it may loop forever".
-   The default is set in M2, after measuring.
+   stops with "sd › sphaira: post hook ran too long: it may loop forever".
+7. `tree` and `log` are installed, read-only, for this run only: they borrow
+   the tree and stop working when the run ends.
+
+**The tick default, measured.** A release build runs about 100 million ticks
+a second on a tight loop. Editing a 200,000-line text file took 1.4 million
+ticks. The default stays 100,000,000: about a second of a loop that never
+ends, and seventy times the heaviest realistic hook.
 
 A hook's identity is the hash of its script. It is part of the build identity.
+A `{path: FILE}` script is read while planning, so `parm check` finds a
+missing script.
 
-## 11. The Generator trait
+Errors name the hook point and the script's line, from the error itself or,
+for an error raised by the API, from the traceback:
+
+```
+error: sd › a (line 7): post hook, line 3: /x is not in the tree
+error: sd › a (line 7): check hook: payload missing          # error(msg, 0)
+error: sd › a (line 7): post hook hooks/fix.luau, line 1: boom
+```
+
+## 11. Generators
 
 wiiform's `Kind` trait lets a device add one settings key, with the files,
-named folders and made folders that key implies. parmentier generalizes it. A host
-crate registers Generators, and each adds one key to targets:
+named folders and made folders that key implies. parmentier generalizes it.
+A host crate writes Generators, and each adds one key to targets.
+
+Generators are **static**: known when the host is built, never registered at
+run time. A recipe is read with them as a type:
 
 ```rust
-pub trait Generator: Send + Sync + 'static {
+let recipe = Recipe::parse_with::<(Apps, Bootmii, Rvloader)>(text)?;
+let schema = schema::json_schema_with::<(Apps, Bootmii, Rvloader)>();
+let recipe = Recipe::parse(text)?;              // no Generators: `Recipe<()>`
+```
+
+```rust
+pub trait Generator: 'static {
     /// The target key, such as `apps`.
     const KEY: &'static str;
     /// The key's value, as the recipe gives it.
-    type Settings: DeserializeOwned + JsonSchema;
+    type Settings: DeserializeOwned + JsonSchema + Debug + Send + Sync;
 
     /// Turns the settings into packages. Pure: no I/O.
-    fn plan(&self, settings: Self::Settings, cx: &mut PlanCx<'_>) -> Result<Vec<PackagePlan>, GeneratorError>;
+    fn plan(settings: &Self::Settings, cx: &mut PlanCx<'_>) -> Result<Vec<PackagePlan>>;
 }
+
+/// `()`, or a tuple of up to eight Generators.
+pub trait Generators: 'static { fn keys() -> Vec<&'static str>; /* read, schemas */ }
 
 /// A placement only a Generator knows.
-pub trait Place: Send + Sync {
-    /// Where the archive's files go. The archive is listed, not read.
-    fn place(&self, listing: &Listing) -> Result<Vec<(TreePath, MemberRef)>, PlaceError>;
-    /// Checks the final tree, such as "apps/<key>/ holds boot.dol". Runs with the `check` hooks.
-    fn check(&self, tree: &TreeView<'_>) -> Result<(), PlaceError> { Ok(()) }
-    /// Folders to create even when empty.
-    fn folders(&self) -> Vec<DirPath> { Vec::new() }
+pub trait Place: Debug + Send + Sync {
+    /// Where the archive's files and folders go: the listing, its paths now
+    /// paths in the tree. The archive is listed, not read.
+    fn place(&self, listing: &Listing) -> Result<Listing, String>;
+    /// Checks the final tree, such as "apps/<key>/ holds boot.dol". Runs after
+    /// the package's `check` hook.
+    fn check(&self, tree: &Tree) -> Result<(), String> { Ok(()) }
+    /// A canonical form, part of the build identity.
+    fn describe(&self) -> serde_json::Value;
 }
 ```
 
+**Why static.** The M0 design read a registry's keys through `erased-serde`,
+"line numbers to be confirmed in an M1 spike". The spike refuted it: erasing
+the deserializer turns the inner error into text, and serde-saphyr then
+places it at the start of the Generator's key. The true line survives only
+inside the message, repeated. A target is instead read by a visitor of its
+own. It takes `profile`, `collisions` and `packages`, and hands any other key
+to the Generators, which read their `Settings` straight from serde-saphyr.
+Errors inside a Generator's key keep their exact line, as a core key's do, and
+parmentier needs no `erased-serde` of its own. A key no Generator takes is refused at its own
+line: "unknown key `appz`: a target takes profile, collisions, packages,
+apps". The cost: `Recipe` and `Target` take a type parameter, `G = ()`.
+
 Most Generators are a kind of package: the same sources, `files`, hooks and
-collision override, with a different default placement and a few keys of
-their own. parmentier-core provides the type for that:
+collision override, with a different placement and a few keys of their own.
+parmentier-core provides the type for that:
 
 ```rust
-/// A map of packages, each with the extra keys `E`, read in recipe order.
-pub struct Packages<E> { … }
+/// A Generator's packages, by name, in recipe order.
+pub type Packages<E> = Entries<Name, Package<Archive, E, RelativePath>>;
 ```
 
-A Generator whose `Settings` is `Packages<E>` gets the core's parsing, schema
-and checks for every package key, and only adds `E`. It also chooses which core
-placements its packages accept. `apps` accepts none of them: its placement is
-always its own, and its `folder` key is a plain glob, as in wiiform. Settings that are not
-packages, such as wiiform's `bootmii` or `rvloader`, use any type and return
-packages with `inline` files.
+`Package<M, E, F>` is the core's package with another main source `M`, the
+Generator's own keys `E` flattened beside it, and `files` keyed by `F`. The
+core's packages are `Package<Main, NoKeys, FilePath>`. In `Packages<E>`:
 
-`Registry::register(G)` stores an object-safe wrapper around each Generator.
-Parsing reads a target through a `DeserializeSeed` that holds the registry.
-When it meets a registered key, it hands that key's value to the Generator's
-`Settings`, through `erased-serde`. Line numbers inside the value survive (to
-be confirmed in an M1 spike). This is still pure.
+- `Archive` is any source but inline text, with `sha256` and `transform`,
+  and no placement: the Generator places it.
+- `E`'s keys are found through serde: its derived `Deserialize` names them, so
+  an unknown key is still refused, with no list written by hand.
+- `files` keys are `RelativePath`s below the package's folder, such as
+  `boot.dol`.
 
-`PlanCx` gives the Generator the target's name and profile and the recipe's
-folder, but no I/O.
+`PlanCx::package(entry, place, root)` plans one such package: the main
+source with `Op::Place(place)`, `files` below `root`, and the hooks. Settings
+that are not packages, such as wiiform's `bootmii`, can use any type and build
+`PackagePlan`s themselves. `PlanCx` gives the target's name and profile, and
+no I/O.
 
-**The proof**: `examples/apps-generator` registers `apps`, with
-`Settings = Packages<AppExtra>`:
+A target needs `packages` or a Generator's key. `packages` come first, then
+each Generator's packages in the order its key is written. Package names are
+unique across a target: two packages named `x`, one in `packages` and one in
+`apps`, stop the planning.
+
+**The proof**: `examples/apps-generator` provides `Apps`, with
+`Settings = Packages<AppKeys>`:
 
 ```yaml
 targets:
@@ -1024,13 +1120,15 @@ targets:
           boot.dol: { github_file: { repo: FIX94/Nintendont, commit: *nintendont, path: loader/loader.dol } }
 ```
 
-Its default placement is a `Place` that finds the archive's one folder holding
-`boot.dol` or `boot.elf`, and makes it `apps/<key>/`. `folder` is its one extra
-key, a glob as in wiiform. `files` keys are relative to the app's folder. Its
-`check` makes sure `apps/<key>/boot.dol` or `boot.elf` exists after the hooks.
-This is wiiform's `app_folder` and `with_boot_file`. A test builds a recipe
-with `apps` through the full pipeline. A second test checks that the schema
-holds the `apps` fragment.
+Its `Place` finds the archive's one folder holding `boot.dol` or `boot.elf`,
+and makes it `apps/<key>/`; a file outside that folder is an error. `folder`,
+its one extra key, chooses the folder instead, and the rest of the archive is
+left out. Its `check` makes sure `apps/<key>/boot.dol` or `boot.elf` exists
+after the hooks, for archives and `files` alike. This is wiiform's
+`app_folder` and `with_boot_file`. Its tests build a recipe with `apps` and
+`packages` through the full pipeline, check that errors keep their lines,
+and check that the schema holds `apps` and agrees with the parser.
+`cargo run -p apps-generator --example schema` prints that schema.
 
 ## 12. Errors
 
@@ -1049,7 +1147,8 @@ error: sd › hekate (line 18): the release CTCaer/hekate v6.5.6 has no asset ma
 error: sd › emummc › /atmosphere/hosts/emummc.txt (line 30): the file does not match its SHA-256
        expected 51c031bbde08df34bd8ebc859b9bb8b635cd406d9fb57f83f17b25b88fdc04b1
        got      9e2c…
-error: usb › apps › nintendont (line 12): apps/nintendont/ gets no boot.dol or boot.elf
+error: usb › apps › nintendont (line 12): /apps/nintendont holds no boot.dol or boot.elf
+error: sd › sphaira (line 40): post hook, line 2: /switch/x.ini is not in the tree
 ```
 
 When an error names a line, the CLI also shows that line of the recipe, with
@@ -1127,7 +1226,7 @@ Added, and why:
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `rustix`              | The `NOREPLACE` rename, the non-blocking open, modes and times, without `unsafe` and without libc calls by hand. wiiform-cli uses it too. |
 | `tempfile`            | The staging folder and the cache used for a single build, removed even on error.                                            |
-| `erased-serde`        | Lets a Generator's settings be read in the middle of the recipe, with their line numbers.                                   |
+| `mlua`                | Luau hooks (M2), with the `luau` and `serde` features. Luau is built from source by `luau0-src`: a C++ compiler is needed. |
 | `unicode-normalization` | NFC comparison of paths on `fat32` and `exfat`.                                                                            |
 | `nnn`                 | Checked newtypes: the validators, their messages, the conversions and the derives in one place (see [3.1](#31-exact-types)). |
 | `derive_more`         | `Display` for newtypes, so none is written by hand.                                                                          |
@@ -1171,8 +1270,9 @@ that fails it is either replaced or added to this document with its reason.
 | aws-lc-rs, aws-lc-sys        | ISC, Apache-2.0, MIT, BSD-3-Clause (combined)   | rustls's default crypto; also needs a C toolchain to build (N7)      |
 | rustix 1                     | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |                                                                  |
 | sha1, sha2, base64, hex      | MIT OR Apache-2.0                               |                                                                      |
-| thiserror, anyhow, clap, tempfile, erased-serde | MIT OR Apache-2.0            |                                                                      |
-| mlua, and Luau itself        | MIT                                             | Checked again when added in M2                                       |
+| thiserror, anyhow, clap, tempfile | MIT OR Apache-2.0                          |                                                                      |
+| mlua 0.12, luau0-src, and Luau itself | MIT                                    | Checked when added in M2                                             |
+| erased-serde, serde-value, ordered-float, bstr | MIT, or MIT OR Apache-2.0     | Brought by mlua's `serde` feature                                    |
 | jsonschema (test)            | MIT                                             |                                                                      |
 
 ## 17. Tests
@@ -1198,11 +1298,19 @@ that fails it is either replaced or added to this document with its reason.
 - Collision tests cover package order, per-package overrides, hooks writing
   onto another package's file, and case folding per profile.
 - `cargo deny check licenses`.
-- M2 adds hook escape tests: calling `io`, `os`, `debug`, `coroutine`,
-  `loadstring`, `getfenv` and `require`;
-  `tree:read("../x")` and `tree:read("/etc/passwd")`; an infinite loop; a
-  memory blow-up; `string.rep` with a huge count; changing the globals another
-  script sees; writing from a `check` hook.
+- Hook escape tests (M2, `hooks/tests.rs` and `tests/hooks.rs`): every
+  removed global is nil, and calling `io`, `os`, `debug`, `coroutine`,
+  `loadstring`, `getfenv` and `require` fails; `tree:read("../x")`,
+  `tree:read("/etc/passwd")` and a `\` in a path; an endless loop and endless
+  recursion; a memory blow-up; `string.rep` with a huge count; writing to a
+  library; a global one hook sets is not seen by the next; every changing
+  call from a `check` hook. Also: the seed's determinism, the codecs, each
+  `tree` call, transforms of bytes and of listings, and two builds with
+  `math.random` giving the same files.
+- The switch example has a `post` and a `check` hook, so the determinism test
+  runs hooks.
+- `examples/apps-generator`: a full-pipeline build with `apps`, errors with
+  their lines, and the schema's `apps` fragment against the parser.
 
 `cargo test`, `cargo clippy --all-targets` and the determinism test must pass
 at the end of M1 and M2.
@@ -1328,6 +1436,13 @@ Answers so far. Any of them can be reopened.
 | M1  | `sha256` per source               | Required on `url`, optional on `path`, `github` and `github_file`, refused on inline sources.                                                                                 |
 | M1  | Versioning                        | Stays 1. serde-versioning deferred (see [18.4](#184-format-versions)).                                                                                                      |
 | M1  | Parsed newtypes                   | Paths, `Commit`, `Base64` and `ByteSize` are nnn newtypes with a parsing function (nnn 1.4). `Sha256` stays plain: it is made by hashing too, and `unsafe` is forbidden. |
+| M2  | Static Generators                 | Known at build time, read as a type: `Recipe::parse_with::<(Apps,)>`. The erased registry lost line numbers (see [11](#11-generators)). parmentier no longer uses `erased-serde` (mlua's `serde` feature still links it). |
+| M2  | Generator packages                | `Packages<E>`: an `Archive` source the Generator places, its keys `E` (found through serde), `files` relative to the package's folder. `packages` come first, then Generator keys in order. Names are unique in a target. |
+| M2  | Hook input                        | A `transform` gets `...` and returns its result. Archives give names, folders ending with `/`, and the hook returns those to keep.                                         |
+| M2  | Seeds                             | 32 bits, as Luau takes. `post` and `check`: build identity and hook. `transform`: input and hook, so its cache holds.                                                       |
+| M2  | `hook_ticks`                      | Stays 100,000,000 after measuring (10.3).                                                                                                                                  |
+| M2  | Hook writes                       | A hook's writes belong to its package. Its own files are replaced; another package's go through the policy. `remove` takes any file or folder.                            |
+| M2  | INI                               | Sections and `key=value` only, in order; duplicates refused; comments dropped.                                                                                             |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
 The brief asked for hooks declared with the full source model, `with`
@@ -1336,4 +1451,11 @@ parameters, and `require` of declared modules. N4 drops modules and
 
 ## 20. Open questions
 
-None left for M1. New questions are added here as they come up.
+None left for M1. For the M2 review:
+
+- **hekate's `{caption}` lines.** hekate menus may hold lines such as
+  `{--- Custom Firmware ---}`, which the INI codec refuses. Should
+  `ini.decode` keep them, as entries of their section in order?
+- **Schema names.** A Generator's packages appear in the schema as
+  `Package2`, schemars's name for a second `Package`. A clearer name, such as
+  `AppsPackage`, needs a `rename` per instance. Worth it?
