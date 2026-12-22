@@ -108,3 +108,37 @@ fn an_empty_apps_is_refused() {
         "{stderr}"
     );
 }
+
+/// A program with a command line of its own, nesting parmentier's.
+#[derive(clap::Parser)]
+struct Host {
+    #[command(subcommand)]
+    command: HostCommand,
+}
+
+#[derive(clap::Subcommand)]
+enum HostCommand {
+    /// Builds the SD card.
+    Sd(parmentier::Cli),
+    /// Something else the program does.
+    Nand,
+}
+
+#[test]
+fn the_command_line_nests_in_another() {
+    use clap::Parser;
+
+    let folder = with_recipe(
+        "  usb:\n    profile: fat32\n    apps:\n      a:\n        files:\n          boot.dol: {inline: x}\n",
+    );
+    let recipe = folder.path().join("recipe.yaml");
+    let host = Host::try_parse_from(["host", "sd", "check", recipe.to_str().unwrap()]).unwrap();
+    let HostCommand::Sd(cli) = host.command else {
+        panic!("not sd");
+    };
+    cli.run::<(apps_generator::Apps,)>().unwrap();
+
+    let host = Host::try_parse_from(["host", "sd", "--no-snippet", "check", "-"]).unwrap();
+    assert!(matches!(host.command, HostCommand::Sd(_)));
+    assert!(Host::try_parse_from(["host", "nand"]).is_ok());
+}
