@@ -27,8 +27,8 @@ use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use parmentier_core::{
-    Cache, Download, Network, Observer, Options, Recipe, Transport, generator::Generators,
-    plan::Plan, schema::json_schema_with,
+    Cache, Download, LOCK_FILE, Lock, LockFile, Locked, Network, Observer, Options, Recipe,
+    Refresh, Transport, generator::Generators, plan::Plan, schema::json_schema_with,
 };
 
 /// Runs the command line as `name`, reading recipes with the Generators `G`,
@@ -95,6 +95,35 @@ enum Command {
         /// folder, or the current folder for stdin.
         #[arg(long)]
         base: Option<PathBuf>,
+        /// Stops if the lock lacks a GitHub source, rather than adding it.
+        #[arg(long)]
+        locked: bool,
+        #[command(flatten)]
+        lock: LockArgs,
+    },
+    /// Resolves the recipe's GitHub sources that parmentier.lock lacks, and
+    /// adds them to it. Removes the entries the recipe no longer uses.
+    Lock {
+        /// The recipe, or - to read it from stdin.
+        recipe: PathBuf,
+        /// Where the recipe's relative paths start.
+        #[arg(long)]
+        base: Option<PathBuf>,
+        #[command(flatten)]
+        lock: LockArgs,
+    },
+    /// Resolves again the GitHub sources of the packages named, or of every
+    /// package, and updates parmentier.lock.
+    Update {
+        /// The recipe, or - to read it from stdin.
+        recipe: PathBuf,
+        /// Packages to resolve again, in any target. Default: all of them.
+        packages: Vec<String>,
+        /// Where the recipe's relative paths start.
+        #[arg(long)]
+        base: Option<PathBuf>,
+        #[command(flatten)]
+        lock: LockArgs,
     },
     /// Checks the recipe without fetching anything, and lists what goes where.
     Check {
@@ -114,6 +143,79 @@ enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
+}
+
+#[derive(clap::Args)]
+struct LockArgs {
+    /// The recipe's name in parmentier.lock, needed for a recipe read from
+    /// stdin, whose lock is then in the --base folder. Without it, such a
+    /// recipe builds without a lock.
+    #[arg(long, value_name = "NAME")]
+    lock_as: Option<String>,
+}
+
+/// Where a recipe's lock is, and the recipe's name in it.
+struct LockPlace {
+    path: PathBuf,
+    name: String,
+}
+
+impl LockArgs {
+    fn place(&self, recipe: &Path, base: &Path) -> Option<LockPlace> {
+        if recipe == Path::new("-") {
+            let name = self.lock_as.clone()?;
+            return Some(LockPlace {
+                path: base.join(LOCK_FILE),
+                name,
+            });
+        }
+        let (path, name) = parmentier_core::lock::beside(recipe)?;
+        Some(LockPlace {
+            path,
+            name: self.lock_as.clone().unwrap_or(name),
+        })
+    }
+}
+
+impl LockPlace {
+    /// Replaces the recipe's entries with `locked`, when they changed, and
+    /// says what changed.
+    fn save(&self, mut file: LockFile, old: &Locked, locked: Locked) -> Result<()> {
+        let changes = old.changes(&locked);
+        if changes.is_empty() {
+            return Ok(());
+        }
+        for change in &changes {
+            eprintln!("lock: {change}");
+        }
+        file.set(&self.name, locked);
+        file.write(&self.path)?;
+        eprintln!("wrote {}", self.path.display());
+        Ok(())
+    }
+}
+
+/// The cache PARMENTIER_CACHE names, or a temporary one, which `printer`
+/// mentions.
+fn open_cache(printer: &Printer) -> Result<Cache> {
+    Ok(match env::var_os(CACHE_VARIABLE) {
+        Some(root) => Cache::open(PathBuf::from(root))?,
+        None => {
+            printer.notice(&format!(
+                "{CACHE_VARIABLE} is not set: downloads are kept for this build only"
+            ));
+            Cache::temporary()?
+        }
+    })
+}
+
+fn transport() -> Transport {
+    Transport {
+        github_token: env::var("GITHUB_TOKEN")
+            .ok()
+            .filter(|token| !token.is_empty()),
+        ..Transport::default()
+    }
 }
 
 #[derive(Subcommand)]
@@ -224,6 +326,45 @@ impl Observer for Printer {
 const CACHE_VARIABLE: &str = "PARMENTIER_CACHE";
 
 impl Cli {
+    /// `parm lock` and `parm update`.
+    fn lock<G: Generators>(
+        snippets: bool,
+        path: &Path,
+        base: Option<PathBuf>,
+        lock: &LockArgs,
+        refresh: &Refresh<'_>,
+    ) -> Result<()> {
+        let (source, base) = read_recipe(path, base, snippets)?;
+        let Some(place) = lock.place(path, &base) else {
+            bail!("a recipe read from stdin needs --lock-as NAME, its name in the lock");
+        };
+        let recipe = source.parse::<G>()?;
+        let printer = Printer::new();
+        let cache = open_cache(&printer)?;
+        let transport = transport();
+        let file = LockFile::read(&place.path)?;
+        let old = file.recipe(&place.name);
+        let options = Options {
+            base: &base,
+            target: None,
+            cache: &cache,
+            network: Network::Online(&transport),
+            observer: &printer,
+            lock: Some(Lock {
+                locked: &old,
+                frozen: false,
+            }),
+        };
+        let locked = parmentier_core::lock(&recipe, &options, refresh)
+            .map_err(|error| source.explain(error))?;
+        let unchanged = old == locked;
+        place.save(file, &old, locked)?;
+        if unchanged {
+            eprintln!("{} is up to date", place.path.display());
+        }
+        Ok(())
+    }
+
     /// Runs the command, reading recipes with the Generators `G`.
     pub fn run<G: Generators>(self) -> Result<()> {
         match self.command {
@@ -233,25 +374,26 @@ impl Cli {
                 target,
                 offline,
                 base,
+                locked,
+                lock,
             } => {
                 let (source, base) = read_recipe(&recipe, base, !self.no_snippet)?;
+                let place = lock.place(&recipe, &base);
+                if locked && place.is_none() {
+                    bail!("--locked needs a lock: name the recipe with --lock-as");
+                }
                 let recipe = source.parse::<G>()?;
                 let printer = Printer::new();
-                let cache = match env::var_os(CACHE_VARIABLE) {
-                    Some(root) => Cache::open(PathBuf::from(root))?,
-                    None => {
-                        printer.notice(&format!(
-                            "{CACHE_VARIABLE} is not set: downloads are kept for this build only"
-                        ));
-                        Cache::temporary()?
-                    }
+                let cache = open_cache(&printer)?;
+                let transport = transport();
+                let file = match &place {
+                    Some(place) => LockFile::read(&place.path)?,
+                    None => LockFile::default(),
                 };
-                let transport = Transport {
-                    github_token: env::var("GITHUB_TOKEN")
-                        .ok()
-                        .filter(|token| !token.is_empty()),
-                    ..Transport::default()
-                };
+                let old = place
+                    .as_ref()
+                    .map(|place| file.recipe(&place.name))
+                    .unwrap_or_default();
                 let options = Options {
                     base: &base,
                     target: target.as_deref(),
@@ -262,11 +404,42 @@ impl Cli {
                         Network::Online(&transport)
                     },
                     observer: &printer,
+                    lock: place.as_ref().map(|_| Lock {
+                        locked: &old,
+                        frozen: locked,
+                    }),
                 };
                 let report = parmentier_core::build(&recipe, &out, &options)
                     .map_err(|error| source.explain(error))?;
                 eprintln!("built {} (identity {})", out.display(), report.identity);
+                if let (Some(place), false) = (&place, locked) {
+                    // A whole build drops what the recipe no longer uses.
+                    let new = if target.is_none() {
+                        report.lock
+                    } else {
+                        let mut new = old.clone();
+                        new.merge(report.lock);
+                        new
+                    };
+                    place.save(file, &old, new)?;
+                }
                 Ok(())
+            }
+            Command::Lock { recipe, base, lock } => {
+                Self::lock::<G>(!self.no_snippet, &recipe, base, &lock, &Refresh::Missing)
+            }
+            Command::Update {
+                recipe,
+                packages,
+                base,
+                lock,
+            } => {
+                let refresh = if packages.is_empty() {
+                    Refresh::All
+                } else {
+                    Refresh::Packages(&packages)
+                };
+                Self::lock::<G>(!self.no_snippet, &recipe, base, &lock, &refresh)
             }
             Command::Check {
                 recipe,

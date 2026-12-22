@@ -391,3 +391,64 @@ fn reads_the_recipe_from_stdin() {
     succeeds(&output);
     assert!(out.join("hbmenu.nro").is_file());
 }
+
+/// The example in a folder of its own, where its lock goes.
+fn example_copy() -> (TempDir, PathBuf) {
+    let folder = TempDir::new().unwrap();
+    let recipe = folder.path().join("switch.yaml");
+    fs::copy(EXAMPLE, &recipe).unwrap();
+    (folder, recipe)
+}
+
+#[test]
+fn a_locked_build_needs_its_github_sources_in_the_lock() {
+    let cache = seeded_cache();
+    let (folder, recipe) = example_copy();
+    let out = folder.path().join("sd");
+    let args = |extra: &'static str| {
+        let mut args = vec![
+            "build".to_owned(),
+            recipe.to_str().unwrap().to_owned(),
+            "-o".to_owned(),
+            out.to_str().unwrap().to_owned(),
+            "--target".to_owned(),
+            "sd".to_owned(),
+            "--offline".to_owned(),
+        ];
+        args.push(extra.to_owned());
+        args
+    };
+    let run = |args: Vec<String>| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        parm(cache.path(), &args)
+    };
+    let output = run(args("--locked"));
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("is not in the lock: run parm lock"),
+        "{stderr}"
+    );
+    // Offline, the recipe's sha256s build it, and nothing is locked.
+    succeeds(&run(args("--no-snippet")));
+    assert!(!folder.path().join("parmentier.lock").exists());
+    fs::write(folder.path().join("parmentier.lock"), "version = 7\n").unwrap();
+    fs::remove_dir_all(&out).unwrap();
+    let output = run(args("--no-snippet"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("parmentier.lock: version 7 is not 1"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_recipe_from_stdin_is_locked_only_by_name() {
+    let cache = TempDir::new().unwrap();
+    let output = parm(cache.path(), &["lock", "-"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("needs --lock-as NAME"), "{stderr}");
+    let output = parm(cache.path(), &["build", "-", "-o", "out", "--locked"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--locked needs a lock"), "{stderr}");
+}
