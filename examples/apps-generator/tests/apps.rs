@@ -6,15 +6,20 @@ use std::{
     collections::BTreeMap,
     fs,
     io::{Cursor, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use apps_generator::Apps;
 use parmentier_core::{
     Cache, ErrorKind, Network, Options, Quiet, Recipe,
-    generator::Generator,
+    generator::{Derive, Derived, Generator},
     plan::{PackagePlan, PlanCx},
-    recipe::{Name, package::Source, path::FilePath, source::Newline},
+    recipe::{
+        Name,
+        package::Source,
+        path::{DirPath, FilePath},
+        source::{ArchivePath, LocalPath, Newline},
+    },
     schema::json_schema_with,
 };
 use serde_json::Value;
@@ -54,6 +59,67 @@ impl Generator for Motd {
     }
 }
 
+/// A Generator that derives a file from others: `joined: [FILE, …]` writes
+/// their bytes one after another to /joined.bin, and keeps /empty/. A
+/// `ZIP:MEMBER` input reads one member of a zip.
+#[derive(Debug)]
+struct Joined;
+
+#[derive(Debug)]
+struct Join;
+
+impl Derive for Join {
+    fn derive(&self, inputs: &[Vec<u8>]) -> Result<Derived, String> {
+        if inputs.is_empty() {
+            return Err("nothing to join".into());
+        }
+        Ok(Derived {
+            files: vec![(
+                FilePath::try_from("/joined.bin".to_owned()).map_err(|e| e.to_string())?,
+                inputs.concat(),
+            )],
+            folders: vec![DirPath::try_from("/empty".to_owned()).map_err(|e| e.to_string())?],
+        })
+    }
+
+    fn describe(&self) -> Value {
+        Value::from("join")
+    }
+}
+
+impl Generator for Joined {
+    const KEY: &'static str = "joined";
+    type Settings = Vec<String>;
+
+    fn plan(
+        inputs: &Vec<String>,
+        cx: &mut PlanCx<'_>,
+    ) -> parmentier_core::Result<Vec<PackagePlan>> {
+        let failed = |error: String| ErrorKind::Recipe(error);
+        let name = Name::try_from("joined".to_owned()).map_err(|e| failed(e.to_string()))?;
+        let sources = inputs
+            .iter()
+            .map(|input| {
+                let (path, member) = match input.split_once(':') {
+                    Some((path, member)) => (path, Some(member)),
+                    None => (input.as_str(), None),
+                };
+                Ok(Source::Path {
+                    path: LocalPath::try_from(PathBuf::from(path))
+                        .map_err(|e| failed(e.to_string()))?,
+                    sha256: None,
+                    member: member
+                        .map(|member| ArchivePath::try_from(member.to_owned()))
+                        .transpose()
+                        .map_err(|e| failed(e.to_string()))?,
+                    transform: None,
+                })
+            })
+            .collect::<parmentier_core::Result<Vec<_>>>()?;
+        Ok(vec![cx.derived(&name, &sources, Join)?])
+    }
+}
+
 /// Builds `targets` (the recipe's lines after `targets:`) from a folder
 /// holding the test archives.
 fn build(targets: &str) -> Result<BTreeMap<String, String>, String> {
@@ -77,7 +143,8 @@ fn build(targets: &str) -> Result<BTreeMap<String, String>, String> {
         fs::write(work.path().join(name), zip(files)).unwrap();
     }
     let text = format!("parmentier: 1\ntargets:\n{targets}");
-    let recipe = Recipe::parse_with::<(Apps, Motd)>(&text).map_err(|error| error.to_string())?;
+    let recipe =
+        Recipe::parse_with::<(Apps, Motd, Joined)>(&text).map_err(|error| error.to_string())?;
     let out = work.path().join("out");
     let cache = Cache::temporary().unwrap();
     let options = Options {
@@ -95,7 +162,10 @@ fn files(root: &Path, folder: &Path) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
-        if path.is_dir() {
+        if path.is_dir() && fs::read_dir(&path).unwrap().next().is_none() {
+            let name = path.strip_prefix(root).unwrap().to_string_lossy();
+            found.insert(format!("{name}/"), String::new());
+        } else if path.is_dir() {
             found.extend(files(root, &path));
         } else {
             let name = path
@@ -191,7 +261,7 @@ fn errors_inside_apps_keep_their_line() {
     .unwrap_err();
     assert_eq!(
         error,
-        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps, motd; your own keys start with x-"
+        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps, motd, joined; your own keys start with x-"
     );
     // An app takes your own keys too.
     build("  sd:\n    profile: fat32\n    apps:\n      cleanrip: {path: cleanrip.zip, x-version: 2.1.0}\n")
@@ -266,4 +336,28 @@ fn the_schema_holds_apps() {
     }
     // Without the Generator, `apps` is unknown.
     assert!(Recipe::parse(&recipe("x: {path: a.zip}")).is_err());
+}
+
+#[test]
+fn derived_files_are_placed_from_their_inputs() {
+    let built = build(
+        "  sd:
+    profile: fat32
+    joined: ['cleanrip.zip:apps/cleanrip/boot.dol', 'loose.zip:extra/readme.txt']
+",
+    )
+    .unwrap();
+    assert_eq!(
+        built["joined.bin"],
+        "apps/cleanrip/boot.dolextra/readme.txt"
+    );
+    assert_eq!(built["empty/"], "");
+    let error = build("  sd:\n    profile: fat32\n    joined: []\n").unwrap_err();
+    assert!(error.starts_with("sd › joined"), "{error}");
+    assert!(error.ends_with("nothing to join"), "{error}");
+    let error = build(
+        "  sd:\n    profile: fat32\n    collisions: error\n    packages:\n      a: {inline: x, to: /joined.bin}\n    joined: [loose.zip]\n",
+    )
+    .unwrap_err();
+    assert!(error.contains("joined.bin"), "{error}");
 }

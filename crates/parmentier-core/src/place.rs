@@ -8,7 +8,7 @@ use crate::{
     cache::Cache,
     error::{ErrorKind, Result},
     hooks::Hooks,
-    plan::{JobKey, Op, Placement, TargetPlan},
+    plan::{DerivedPlan, JobKey, Op, Placement, TargetPlan},
     recipe::{Limits, Name, op::Extracted, path::TreePath},
     tree::{Node, Tree},
 };
@@ -79,6 +79,18 @@ pub(crate) fn place(
                 .placement(placement, archives)
                 .map_err(|error| error.at(&placement.at))?;
         }
+        for derived in &package.derived {
+            let mut placer = Placer {
+                tree: &mut tree,
+                owner: &package.name,
+                policy: package.collisions,
+                readers,
+                hooks,
+            };
+            placer
+                .derived(derived, archives)
+                .map_err(|error| error.at(&derived.at))?;
+        }
     }
     Ok(tree)
 }
@@ -108,6 +120,38 @@ impl Placer<'_> {
         self.tree
             .add_folder(path, self.owner)
             .map_err(|reason| ErrorKind::Collision(reason).into())
+    }
+
+    /// Reads the inputs whole, derives the files, and places them.
+    fn derived(&mut self, derived: &DerivedPlan, archives: &mut Archives<'_>) -> Result<()> {
+        let mut inputs = Vec::new();
+        for input in &derived.inputs {
+            let blob = match &input.member {
+                None => archives.blob(&input.job)?.clone(),
+                Some(member) => archives
+                    .listing(&input.job)?
+                    .member(member)
+                    .map_err(ErrorKind::Archive)?
+                    .blob
+                    .clone(),
+            };
+            let blob = match &input.transform {
+                Some(hook) => self
+                    .hooks
+                    .transform(hook, &blob, self.readers, &derived.at)?,
+                None => blob,
+            };
+            inputs.push(self.readers.bytes(&blob).map_err(ErrorKind::Cache)?);
+        }
+        let made = derived.derive.derive(&inputs).map_err(ErrorKind::Place)?;
+        for folder in &made.folders {
+            self.folder(folder)?;
+        }
+        for (path, bytes) in made.files {
+            let blob = archives.cache.store_bytes(&bytes, None)?;
+            self.file(TreePath::clone(&path), blob, FILE_MODE)?;
+        }
+        Ok(())
     }
 
     fn placement(&mut self, placement: &Placement, archives: &mut Archives<'_>) -> Result<()> {

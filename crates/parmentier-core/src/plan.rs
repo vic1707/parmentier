@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     error::{Location, Result, recipe},
-    generator::Place,
+    generator::{Derive, Place},
     hash::Sha256,
     profile::Profile,
     recipe::{
@@ -99,6 +99,26 @@ pub struct PackagePlan {
     pub check: Option<HookPlan>,
     /// A Generator's placement, whose `check` runs with the check hooks.
     pub place: Option<Arc<dyn Place>>,
+    /// Files a Generator derives, placed after `placements`.
+    pub derived: Vec<DerivedPlan>,
+}
+
+/// Files a Generator derives from its inputs.
+#[derive(Clone, Debug)]
+pub struct DerivedPlan {
+    pub at: Location,
+    pub inputs: Vec<Input>,
+    pub derive: Arc<dyn Derive>,
+}
+
+/// A source whose bytes a [`Derive`] reads.
+#[derive(Clone, Debug)]
+pub struct Input {
+    pub job: JobKey,
+    /// The one file of the archive to read.
+    pub member: Option<ArchivePath>,
+    /// Run on the bytes before they are read.
+    pub transform: Option<HookPlan>,
 }
 
 /// Where a hook runs.
@@ -309,6 +329,37 @@ impl PlanCx<'_> {
             post: None,
             check: None,
             place: None,
+            derived: Vec::new(),
+        })
+    }
+
+    /// Plans a package of files `derive` computes from the bytes of
+    /// `inputs`, such as a memory card from save files. Each input is fetched
+    /// and checked as any source is; its `member` and `transform` apply.
+    pub fn derived(
+        &mut self,
+        name: &Name,
+        inputs: &[Source],
+        derive: impl Derive + 'static,
+    ) -> Result<PackagePlan> {
+        let at = self.at.clone().package(name);
+        let inputs = inputs
+            .iter()
+            .map(|source| self.planner.input(source, &at))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(PackagePlan {
+            name: name.clone(),
+            at: at.clone(),
+            placements: Vec::new(),
+            collisions: self.collisions,
+            post: None,
+            check: None,
+            place: None,
+            derived: vec![DerivedPlan {
+                at,
+                inputs,
+                derive: Arc::new(derive),
+            }],
         })
     }
 
@@ -402,6 +453,7 @@ impl Planner {
             post: self.hook(package.post.as_ref(), Point::Post, at)?,
             check: self.hook(package.check.as_ref(), Point::Check, at)?,
             place: shape.place.clone(),
+            derived: Vec::new(),
         })
     }
 
@@ -550,6 +602,19 @@ impl Planner {
 
     /// A `files` entry, placed at `to`.
     fn file(&mut self, source: &Source, to: &FilePath, at: Location) -> Result<Placement> {
+        let input = self.input(source, &at)?;
+        Ok(Placement {
+            job: input.job,
+            member: input.member,
+            op: Op::To(to.clone()),
+            transform: input.transform,
+            at,
+        })
+    }
+
+    /// A source's job, the member to take from it, and its transform.
+    fn input(&mut self, source: &Source, at: &Location) -> Result<Input> {
+        let at = at.clone();
         let (job, member) = match source {
             Source::Path {
                 path,
@@ -591,12 +656,10 @@ impl Planner {
                 ..
             } => (JobKey::GoogleDrive(google_drive.clone(), *sha256), member),
         };
-        Ok(Placement {
+        Ok(Input {
             job: self.add(job, &at),
             member: member.clone(),
-            op: Op::To(to.clone()),
             transform: self.hook(source.transform(), Point::Transform, &at)?,
-            at,
         })
     }
 

@@ -168,13 +168,37 @@ fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
                             })
                         })
                         .collect();
-                    json!({
+                    let mut package_json = json!({
                         "name": package.name.as_str(),
                         "collisions": package.collisions,
                         "placements": placements,
                         "post": hook(package.post.as_ref()),
                         "check": hook(package.check.as_ref()),
-                    })
+                    });
+                    // Only a package with derived files names them, so other
+                    // builds keep their identity.
+                    if !package.derived.is_empty() {
+                        let derived: Vec<_> = package
+                            .derived
+                            .iter()
+                            .map(|derived| {
+                                let inputs: Vec<_> = derived
+                                    .inputs
+                                    .iter()
+                                    .map(|input| {
+                                        json!({
+                                            "sha256": sha256(&input.job),
+                                            "member": input.member.as_ref().map(ToString::to_string),
+                                            "transform": hook(input.transform.as_ref()),
+                                        })
+                                    })
+                                    .collect();
+                                json!({"inputs": inputs, "derive": derived.derive.describe()})
+                            })
+                            .collect();
+                        package_json["derived"] = json!(derived);
+                    }
+                    package_json
                 })
                 .collect();
             json!({

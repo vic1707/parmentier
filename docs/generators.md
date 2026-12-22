@@ -240,6 +240,33 @@ impl Generator for Motd {
 `Source` is any `files` source: inline text or bytes, a local path, a URL, a
 GitHub asset or file. The paths are checked against the target's profile.
 
+## Files computed from others: `Derive`
+
+Some files are made from what was downloaded, such as a memory card
+gathered from save files. List the sources it reads, and give a `Derive`
+that makes the files from their bytes:
+
+```rust
+pub trait Derive: Debug + Send + Sync {
+    fn derive(&self, inputs: &[Vec<u8>]) -> Result<Derived, String>;
+    fn describe(&self) -> serde_json::Value;
+}
+
+// in plan:
+Ok(vec![cx.derived(&name, &sources, MemoryCard { blocks: 59 })?])
+```
+
+- **The inputs** are fetched and checked as any source is, and a `member` or
+  `transform` applies. `derive` gets their bytes whole, in the order given,
+  so keep them small: save files, not disc images.
+- **`Derived`** holds the files, each a `FilePath` and its bytes, and the
+  folders the tree must hold even when empty. They follow the target's
+  collision policy, after the package's other files. An `Err` stops the
+  build, with the package's place before it.
+- **`describe`** is part of the build identity, as for `Place`, with each
+  input's SHA-256. Same identity, same bytes: `derive` must not read the
+  clock or anything outside its inputs.
+
 ## Rules for every Generator
 
 - **Names are unique in a target.** A package of yours named like one of
@@ -247,7 +274,7 @@ GitHub asset or file. The paths are checked against the target's profile.
 - **Order.** `packages` are placed first, then each Generator's packages in
   the order the recipe writes their keys. Order only shows in collisions,
   which follow the target's policy.
-- **Pure planning.** No I/O in `plan`, `place`, `check` or `describe`, and no
+- **Pure planning.** No I/O in `plan`, `place`, `check`, `derive` or `describe`, and no
   clock or randomness: the same recipe must give the same tree.
 
 ## Testing

@@ -12,6 +12,7 @@ use crate::{
     archive::Listing,
     error::Result,
     plan::{PackagePlan, PlanCx},
+    recipe::path::{DirPath, FilePath},
     tree::Tree,
 };
 
@@ -138,4 +139,25 @@ pub trait Place: fmt::Debug + Send + Sync {
 
     /// A canonical form, part of the build identity.
     fn describe(&self) -> serde_json::Value;
+}
+
+/// Files only a Generator can make, computed from the contents of the inputs
+/// it planned, such as a memory card gathered from save files. The inputs are
+/// fetched and checked as any source is.
+pub trait Derive: fmt::Debug + Send + Sync {
+    /// The files and folders, made from the inputs' bytes in the order they
+    /// were planned. Inputs are read whole: they are meant to be small.
+    fn derive(&self, inputs: &[Vec<u8>]) -> Result<Derived, String>;
+
+    /// A canonical form, part of the build identity.
+    fn describe(&self) -> serde_json::Value;
+}
+
+/// What a [`Derive`] makes.
+#[derive(Clone, Debug, Default)]
+pub struct Derived {
+    /// Each file's path and bytes.
+    pub files: Vec<(FilePath, Vec<u8>)>,
+    /// Folders the tree holds even when no file lies in them.
+    pub folders: Vec<DirPath>,
 }

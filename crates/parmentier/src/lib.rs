@@ -354,6 +354,23 @@ fn print_plan(plan: &Plan) {
                     target.name, package.name, placement.op
                 );
             }
+            for derived in &package.derived {
+                let inputs: Vec<String> = derived
+                    .inputs
+                    .iter()
+                    .map(|input| match &input.member {
+                        Some(member) => format!("{member} of {}", input.job),
+                        None => input.job.to_string(),
+                    })
+                    .collect();
+                println!(
+                    "{} › {}: derive {} ← {}",
+                    target.name,
+                    package.name,
+                    derived.derive.describe(),
+                    inputs.join(", ")
+                );
+            }
         }
     }
 }
