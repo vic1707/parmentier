@@ -113,6 +113,12 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
                     .check(&tree)
                     .map_err(|reason| Error::from(ErrorKind::Place(reason)).at(&package.at))?;
             }
+            for derived in &package.derived {
+                derived
+                    .derive
+                    .check(&tree)
+                    .map_err(|reason| Error::from(ErrorKind::Place(reason)).at(&derived.at))?;
+            }
         }
         tree.validate()
             .map_err(|reason| Error::from(ErrorKind::Profile(reason)).at(&at))?;

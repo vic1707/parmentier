@@ -149,6 +149,12 @@ pub trait Derive: fmt::Debug + Send + Sync {
     /// were planned. Inputs are read whole: they are meant to be small.
     fn derive(&self, inputs: &[Vec<u8>]) -> Result<Derived, String>;
 
+    /// Checks the tree once every hook ran, such as "the theme the config
+    /// names has files".
+    fn check(&self, _tree: &Tree) -> Result<(), String> {
+        Ok(())
+    }
+
     /// A canonical form, part of the build identity.
     fn describe(&self) -> serde_json::Value;
 }

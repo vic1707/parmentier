@@ -17,10 +17,11 @@ use parmentier_core::{
     recipe::{
         Name,
         package::Source,
-        path::{DirPath, FilePath},
+        path::{DirPath, FilePath, TreePath},
         source::{ArchivePath, LocalPath, Newline},
     },
     schema::json_schema_with,
+    tree::Tree,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -80,6 +81,13 @@ impl Derive for Join {
             )],
             folders: vec![DirPath::try_from("/empty".to_owned()).map_err(|e| e.to_string())?],
         })
+    }
+
+    fn check(&self, tree: &Tree) -> Result<(), String> {
+        match tree.file(&TreePath::parse("forbidden.txt")?) {
+            Some(_) => Err("/forbidden.txt is in the way".into()),
+            None => Ok(()),
+        }
     }
 
     fn describe(&self) -> Value {
@@ -360,4 +368,12 @@ fn derived_files_are_placed_from_their_inputs() {
     )
     .unwrap_err();
     assert!(error.contains("joined.bin"), "{error}");
+    let error = build(
+        "  sd:\n    profile: fat32\n    packages:\n      a: {inline: x, to: /forbidden.txt}\n    joined: [loose.zip]\n",
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        "sd › joined › joined (line 7): /forbidden.txt is in the way"
+    );
 }

@@ -249,6 +249,7 @@ that makes the files from their bytes:
 ```rust
 pub trait Derive: Debug + Send + Sync {
     fn derive(&self, inputs: &[Vec<u8>]) -> Result<Derived, String>;
+    fn check(&self, _tree: &Tree) -> Result<(), String> { Ok(()) }
     fn describe(&self) -> serde_json::Value;
 }
 
@@ -263,6 +264,7 @@ Ok(vec![cx.derived(&name, &sources, MemoryCard { blocks: 59 })?])
   folders the tree must hold even when empty. They follow the target's
   collision policy, after the package's other files. An `Err` stops the
   build, with the package's place before it.
+- **`check`**, optional, sees the final tree, as `Place`'s does.
 - **`describe`** is part of the build identity, as for `Place`, with each
   input's SHA-256. Same identity, same bytes: `derive` must not read the
   clock or anything outside its inputs.
