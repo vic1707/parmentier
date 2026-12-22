@@ -144,7 +144,7 @@ fn keys_that_belong_to_other_sources_are_refused() {
 #[test]
 fn unknown_keys_are_named_first() {
     let error = message("a:\n  path: a.zip\n  unpakc: /");
-    assert!(error.ends_with("unknown key `unpakc`"), "{error}");
+    assert!(error.contains("unknown key `unpakc`"), "{error}");
     // Flattened keys are read from a copy, so the error names the
     // package's first line, not the key's.
     assert!(error.contains("line 7"), "{error}");
@@ -164,11 +164,16 @@ fn unknown_keys_are_named_first() {
 }
 
 #[test]
-fn x_keys_are_only_at_the_top() {
+fn x_keys_are_the_recipes_targets_and_packages_own() {
     let recipe = Recipe::parse(
         "parmentier: 1
 x-firmware: &fw {version: 19.0.1}
-targets: {sd: {profile: posix, packages: {a: {inline: x, to: /a}}}}",
+targets:
+  sd:
+    profile: posix
+    x-note: hi
+    packages:
+      a: {inline: x, to: /a, x-version: 1.1.1, x-firmware: *fw}",
     );
     assert!(recipe.is_ok(), "{recipe:?}");
     let error = Recipe::parse(
@@ -180,15 +185,21 @@ targets: {sd: {profile: posix, packages: {a: {inline: x, to: /a}}}}",
         error.contains("unknown key `firmware`: your own keys start with x-"),
         "{error}"
     );
-    let error = message("a: {inline: x, to: /a, x-note: hi}");
-    assert!(error.ends_with("unknown key `x-note`"), "{error}");
+    let error = message("a: {inline: x, to: /a, version: 1}");
+    assert!(
+        error.ends_with("unknown key `version`: your own keys start with x-"),
+        "{error}"
+    );
     let error = Recipe::parse(
         "parmentier: 1
-targets: {sd: {profile: posix, x-note: hi, packages: {a: {post: x}}}}",
+targets: {sd: {profile: posix, note: hi, packages: {a: {post: x}}}}",
     )
     .unwrap_err()
     .to_string();
-    assert!(error.contains("line 2: unknown key `x-note`"), "{error}");
+    assert!(error.contains("line 2: unknown key `note`"), "{error}");
+    assert!(error.ends_with("your own keys start with x-"), "{error}");
+    let error = message("a: {files: {/a: {inline: x, x-note: hi}}}");
+    assert!(error.contains("unknown field `x-note`"), "{error}");
 }
 
 #[test]

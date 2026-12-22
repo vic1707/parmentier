@@ -18,7 +18,8 @@ use super::{
 use crate::hash::Sha256;
 
 /// A package: a main source and its placement, extra files, and hooks.
-/// Packages are placed in the order written.
+/// Packages are placed in the order written. Keys of your own, which
+/// parmentier ignores, start with `x-`, such as the version a package holds.
 // A Generator's packages take another main source `M`, keys of their own
 // `E`, and `files` keyed by `F`. The schema names the package after `E`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -28,6 +29,7 @@ use crate::hash::Sha256;
 #[schemars(
     rename = "{E}",
     extend(
+    "patternProperties" = {"^x-": true},
     "unevaluatedProperties" = false,
     // It does something: see `does_something`.
     "allOf" = [{"anyOf": [

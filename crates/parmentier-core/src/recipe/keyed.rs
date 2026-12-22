@@ -36,11 +36,13 @@ pub trait Known {
     const EXTENSIONS: bool = false;
 }
 
-/// The keys of `M`, and the fields of the struct `E`.
+/// A package's keys: those of `M`, the fields of the struct `E`, and `x-`
+/// keys.
 impl<M: Known, E: DeserializeOwned> Known for (M, E) {
     fn knows(key: &str) -> bool {
         M::knows(key) || fields::<E>().contains(&key)
     }
+    const EXTENSIONS: bool = true;
 }
 
 /// The fields serde reads for the struct `T`. A struct with flattened fields

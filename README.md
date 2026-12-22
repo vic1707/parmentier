@@ -77,8 +77,9 @@ memory and time.
 Switch card. [`schema/parmentier.schema.json`](schema/parmentier.schema.json)
 lets editors check recipes as you type; `parm schema` prints it.
 
-Keys of your own, such as notes or YAML anchors, start with `x-` at the
-recipe's top level.
+Keys of your own, such as notes, YAML anchors or a package's version, start
+with `x-`. The recipe's top level, targets and packages take them, and
+parmentier ignores them.
 
 ## The cache
 

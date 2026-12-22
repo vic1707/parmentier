@@ -540,7 +540,7 @@
       "$ref": "#/$defs/Source"
     },
     "Package": {
-      "description": "A package: a main source and its placement, extra files, and hooks.\nPackages are placed in the order written.",
+      "description": "A package: a main source and its placement, extra files, and hooks.\nPackages are placed in the order written. Keys of your own, which\nparmentier ignores, start with `x-`, such as the version a package holds.",
       "type": "object",
       "properties": {
         "check": {
@@ -658,6 +658,9 @@
         },
         true
       ],
+      "patternProperties": {
+        "^x-": true
+      },
       "unevaluatedProperties": false
     },
     "Placement": {
@@ -1080,7 +1083,7 @@
       "pattern": "^[A-Za-z0-9._+-]+$"
     },
     "Target": {
-      "description": "A tree to build.",
+      "description": "A tree to build. Keys of your own, which parmentier ignores, start with\n`x-`.",
       "type": "object",
       "properties": {
         "collisions": {
@@ -1105,6 +1108,9 @@
         }
       },
       "additionalProperties": false,
+      "patternProperties": {
+        "^x-": true
+      },
       "required": [
         "profile",
         "packages"

@@ -297,9 +297,15 @@ pub struct Recipe<G = ()> {
     pub targets: Entries<Name, Target<G>>,
 }
 
-/// A tree to build.
+/// A tree to build. Keys of your own, which parmentier ignores, start with
+/// `x-`.
 #[derive(Clone, Debug, JsonSchema)]
-#[schemars(rename = "Target", bound = "G: Generators", deny_unknown_fields)]
+#[schemars(
+    rename = "Target",
+    bound = "G: Generators",
+    deny_unknown_fields,
+    extend("patternProperties" = {"^x-": true})
+)]
 pub struct Target<G = ()> {
     /// The filesystem the tree is for: its path rules and size limits.
     pub profile: Profile,
@@ -369,6 +375,9 @@ impl<'de, G: Generators> Visitor<'de> for TargetVisitor<G> {
                 "profile" => profile = Some(map.next_value()?),
                 "collisions" => collisions = Some(map.next_value()?),
                 "packages" => packages = Some(map.next_value()?),
+                own if own.starts_with("x-") => {
+                    map.next_value::<de::IgnoredAny>()?;
+                }
                 other => {
                     // Known: `TargetKey` checked it.
                     if let Some(settings) = G::read(other, &mut map)? {
@@ -408,9 +417,9 @@ impl<'de, G: Generators> Deserialize<'de> for TargetKey<G> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let key = String::deserialize(deserializer)?;
         let keys: Vec<&str> = TARGET_KEYS.iter().copied().chain(G::keys()).collect();
-        if !keys.contains(&key.as_str()) {
+        if !keys.contains(&key.as_str()) && !key.starts_with("x-") {
             return Err(de::Error::custom(format!(
-                "unknown key `{key}`: a target takes {}",
+                "unknown key `{key}`: a target takes {}; your own keys start with x-",
                 keys.join(", ")
             )));
         }

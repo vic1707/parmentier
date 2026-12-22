@@ -66,11 +66,13 @@ mod tests {
             "a:\n  files:\n    /x.ini: {inline: '[a]'}\n    /y.bin: {path: y.zip, member: y.bin}".to_owned(),
             format!("a: {{google_drive: 1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP, sha256: {SHA}, folder: {{from: 'x*', to: /}}}}"),
             "a: {post: 'log.info(1)'}".to_owned(),
+            "a: {inline: hi, to: /a, x-version: 1.1.1, x-note: {by: hand}}".to_owned(),
+            "a: {x-note: b, post: x}".to_owned(),
             "a: {path: a.zip, unpack: /, transform: {path: t.luau}, check: x}".to_owned(),
         ]
         .map(|packages| recipe(&packages))
         .into_iter()
-        .chain(["parmentier: 1\nx-note: hi\nx-firmware: {version: 19.0.1}\ntargets:\n  sd:\n    profile: posix\n    packages:\n      p: {inline: hi, to: /a}\n".to_owned(), "parmentier: 1\nlimits: {archive_member: 1 GiB, hook_ticks: 5}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {inline_b64: aGk=, to: /a}\n".to_owned()])
+        .chain(["parmentier: 1\nx-note: hi\nx-firmware: {version: 19.0.1}\ntargets:\n  sd:\n    profile: posix\n    packages:\n      p: {inline: hi, to: /a}\n".to_owned(), "parmentier: 1\ntargets: {sd: {profile: posix, x-note: hi, packages: {a: {inline: hi, to: /a}}}}".to_owned(), "parmentier: 1\nlimits: {archive_member: 1 GiB, hook_ticks: 5}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {inline_b64: aGk=, to: /a}\n".to_owned()])
         .collect()
     }
 
@@ -206,10 +208,6 @@ mod tests {
                 "a: {files: {/a: {path: a, x-note: b}}}".to_owned(),
             ),
             (
-                "x- key in a package",
-                "a: {inline: hi, to: /a, x-note: b}".to_owned(),
-            ),
-            (
                 "unknown key with no source",
                 "a: {post: x, unpakc: /}".to_owned(),
             ),
@@ -233,7 +231,6 @@ mod tests {
             ("bad limit", "parmentier: 1\nlimits: {archive_member: 8 GB}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
             ("zero limit", "parmentier: 1\nlimits: {archive_member: 0}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
             ("unknown recipe key", "parmentier: 1\ntarget: {}\ntargets: {sd: {profile: posix, packages: {a: {inline: hi, to: /a}}}}".to_owned()),
-            ("x- key in a target", "parmentier: 1\ntargets: {sd: {profile: posix, x-note: hi, packages: {a: {inline: hi, to: /a}}}}".to_owned()),
             ("unknown target key", "parmentier: 1\ntargets: {sd: {profile: posix, colisions: error, packages: {a: {inline: hi, to: /a}}}}".to_owned()),
             ("zero limit with a unit", "parmentier: 1\nlimits: {archive_total: 0 GiB}\ntargets: {sd: {profile: posix, packages: {a: {inline_b64: aGk=, to: /a}}}}".to_owned()),
         ]);

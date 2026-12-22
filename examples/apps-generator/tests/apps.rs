@@ -191,8 +191,11 @@ fn errors_inside_apps_keep_their_line() {
     .unwrap_err();
     assert_eq!(
         error,
-        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps, motd"
+        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps, motd; your own keys start with x-"
     );
+    // An app takes your own keys too.
+    build("  sd:\n    profile: fat32\n    apps:\n      cleanrip: {path: cleanrip.zip, x-version: 2.1.0}\n")
+        .unwrap();
     let error = build("  sd:\n    profile: fat32\n    packages:\n      x: {inline: a, to: /a}\n    apps:\n      x: {path: cleanrip.zip}\n").unwrap_err();
     assert!(
         error.starts_with("sd › apps › x (line 8): two packages are named x"),

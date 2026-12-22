@@ -62,9 +62,11 @@ A recipe is one YAML document. YAML anchors are allowed, and are the way to
 share a source between targets. Merge keys (`<<`), custom tags and multiple
 documents are not, as in wiiform's `yaml.rs`.
 
-The recipe's top level also takes keys of your own, which start with `x-`.
-parmentier ignores them. They hold notes, such as the firmware a card is made
-for, and anchors to share. Targets and packages take no `x-` keys:
+The recipe's top level, its targets and its packages also take keys of your
+own, which start with `x-`. parmentier ignores them. They hold notes, such as
+the firmware a card is made for, anchors to share, and the version of a
+package whose source does not say it, beside a comment Renovate reads. The
+other keys stay strict, and `files` entries take no `x-` keys:
 
 ```yaml
 x-firmware: { version: 19.0.1 }
@@ -73,6 +75,13 @@ x-sources:
 targets:
   sd:
     profile: fat32
+    packages:
+      ctgp-dx:
+        # renovate: datasource=custom.ctgpdx depName=ctgp-deluxe
+        x-version: 1.1.1
+        google_drive: 1ZI7vtjWWDpxB83WZhK5gbdr1kciom_ZS
+        sha256: …
+        unpack: /
 ```
 
 ### 2.1 Top level
@@ -562,8 +571,9 @@ other keys, as a package's source, options and placement do:
 - `One<T>` is the same, required: "give a source: one of path, url, …".
 - `KnownKeys<K>` comes first in a struct, and refuses any key not in `K`:
   "unknown key `unpakc`". Being first, a typo is named before the source or
-  placement is read. At the recipe's top level, it also lets `x-` keys
-  through.
+  placement is read. At the recipe's top level and in packages, it also lets
+  `x-` keys through, and its error says your own keys start with `x-`. A
+  target's keys are checked one by one as they are read, with the same rule.
 
 Other errors are serde's own: "missing field `sha256`", "unknown field
 `member`, expected one of …".
@@ -585,8 +595,8 @@ The JSON Schema (draft 2020-12) is derived from the same types by `schemars`.
 A main source's variants become a `oneOf` with no `additionalProperties` of
 their own; the package's `unevaluatedProperties: false` then refuses any key
 no matched variant took. So a source with a stray key, two sources, or two
-placements match nothing. The recipe's top level allows `x-` keys through
-`patternProperties`.
+placements match nothing. The recipe's top level, targets and packages allow
+`x-` keys through `patternProperties`.
 
 Two rules stay outside the schema, because only the network knows them: a
 `github` asset's need for `sha256`, and a glob matching exactly one asset.
@@ -1477,6 +1487,7 @@ Answers so far. Any of them can be reopened.
 | M1  | Fetch errors                      | Sources are fetched four at a time. The error reported is the one the recipe names first.                                                                                    |
 | M1  | Types and flatten                 | Types read the recipe directly, with flattened sources (see [3.2](#32-from-yaml-to-types)). Positions inside a package's own keys are the package's line. Fewer types win.  |
 | M1  | `x-` keys                         | Allowed at the recipe's top level only, and ignored.                                                                                                                         |
+| M2+ | `x-` keys in targets and packages | Any `x-` key, not one fixed `x-meta`: one rule everywhere, and a version sits beside the source it describes, where Renovate's comment can track it. `files` entries stay strict. |
 | M1  | Inline sources                    | `inline` is text, `inline_b64` and `inline_xz` are bytes. None takes `sha256`: the recipe holds the bytes.                                                                  |
 | M1  | `sha256` per source               | Required on `url`, optional on `path`, `github` and `github_file`, refused on inline sources.                                                                                 |
 | M1  | Versioning                        | Stays 1. serde-versioning deferred (see [18.4](#184-format-versions)).                                                                                                      |
