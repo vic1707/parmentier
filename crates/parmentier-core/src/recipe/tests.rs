@@ -95,6 +95,16 @@ fn a_url_needs_its_sha256() {
 }
 
 #[test]
+fn a_drive_file_needs_its_sha256() {
+    let error = message("a: {google_drive: 1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP, to: /a}");
+    assert!(error.contains("missing field `sha256`"), "{error}");
+    let error = message(&format!(
+        "a: {{google_drive: 'https://drive.google.com/file/d/1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP', sha256: {SHA}, to: /a}}"
+    ));
+    assert!(error.contains("after /file/d/"), "{error}");
+}
+
+#[test]
 fn placements_are_explicit_and_single() {
     let error = message("a: {path: a.zip}");
     assert!(

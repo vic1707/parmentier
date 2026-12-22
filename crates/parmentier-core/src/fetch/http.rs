@@ -78,6 +78,8 @@ pub struct Transport {
     pub github_raw: BaseUrl,
     /// A token for GitHub's API, which raises its rate limit. Sent only to `github_api`.
     pub github_token: Option<String>,
+    /// Where Google Drive files download from, such as `https://drive.usercontent.google.com/`.
+    pub google_drive: BaseUrl,
 }
 
 impl Default for Transport {
@@ -89,6 +91,7 @@ impl Default for Transport {
             github_api: url("https://api.github.com/"),
             github_download: url("https://github.com/"),
             github_raw: url("https://raw.githubusercontent.com/"),
+            google_drive: url("https://drive.usercontent.google.com/"),
             github_token: None,
         }
     }
@@ -156,7 +159,8 @@ impl Http {
         &self.transport
     }
 
-    fn response(&self, url: &HttpsUrl) -> Result<Response, Failure> {
+    /// The response, whatever its status.
+    pub(crate) fn send(&self, url: &HttpsUrl) -> Result<Response, Failure> {
         let mut request = self.client.get(Url::clone(url));
         // Only URLs under the API's own URL are the API's: the token goes nowhere else.
         let is_api = self.transport.github_api.holds(url);
@@ -171,9 +175,15 @@ impl Http {
                 request = request.header(AUTHORIZATION, value);
             }
         }
-        let response = request
+        request
             .send()
-            .map_err(|error| describe(&error.without_url()))?;
+            .map_err(|error| describe(&error.without_url()))
+    }
+
+    /// The response, when its status is 200.
+    fn response(&self, url: &HttpsUrl) -> Result<Response, Failure> {
+        let is_api = self.transport.github_api.holds(url);
+        let response = self.send(url)?;
         match response.status() {
             StatusCode::OK => Ok(response),
             status @ (StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS) if is_api => {
@@ -232,6 +242,10 @@ mod tests {
         assert_eq!(
             transport.github_raw.to_string(),
             "https://raw.githubusercontent.com/"
+        );
+        assert_eq!(
+            transport.google_drive.to_string(),
+            "https://drive.usercontent.google.com/"
         );
     }
 

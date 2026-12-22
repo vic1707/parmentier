@@ -362,3 +362,77 @@ fn offline_needs_a_checked_commit_file() {
     );
     assert!(error.contains("offline"), "{error}");
 }
+
+// ---- google_drive ----
+
+const DRIVE_ID: &str = "1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP";
+
+fn drive_path() -> String {
+    format!("/drive/download?id={DRIVE_ID}&export=download&confirm=t")
+}
+
+fn drive_package(contents: &[u8]) -> String {
+    format!(
+        "a: {{google_drive: {DRIVE_ID}, sha256: {}, to: /f.bin}}",
+        sha256(contents)
+    )
+}
+
+#[test]
+fn a_drive_file_downloads_once_then_builds_offline() {
+    let server = Server::start();
+    server.route(&drive_path(), Reply::Attachment(b"mod".to_vec()));
+    let work = Workspace::new();
+    let package = drive_package(b"mod");
+    work.build_online(&package, &server.transport()).unwrap();
+    assert_eq!(files(&work.out())["f.bin"], b"mod");
+    std::fs::remove_dir_all(work.out()).unwrap();
+    work.build("posix", &package).unwrap();
+    assert_eq!(server.requests().len(), 1, "the cache serves later builds");
+}
+
+#[test]
+fn a_drive_page_is_not_the_file() {
+    let server = Server::start();
+    server.route(
+        &drive_path(),
+        Reply::Ok(
+            b"<html><head><title>Google Drive - Quota exceeded</title></head></html>".to_vec(),
+        ),
+    );
+    let error = online(
+        &Workspace::new(),
+        &drive_package(b"mod"),
+        &server.transport(),
+    );
+    assert!(error.contains("downloaded too often lately"), "{error}");
+    assert!(!error.contains("SHA-256"), "{error}");
+}
+
+#[test]
+fn a_missing_drive_file_is_named() {
+    let server = Server::start();
+    let error = online(
+        &Workspace::new(),
+        &drive_package(b"mod"),
+        &server.transport(),
+    );
+    assert!(error.contains("no file has this id"), "{error}");
+    let error = Workspace::new().fails("posix", &drive_package(b"mod"));
+    assert!(
+        error.contains(&format!("google_drive {DRIVE_ID} is not in the cache")),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_drive_file_must_match_its_sha256() {
+    let server = Server::start();
+    server.route(&drive_path(), Reply::Attachment(b"tampered".to_vec()));
+    let error = online(
+        &Workspace::new(),
+        &drive_package(b"mod"),
+        &server.transport(),
+    );
+    assert!(error.contains("does not match its SHA-256"), "{error}");
+}

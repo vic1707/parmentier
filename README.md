@@ -58,7 +58,8 @@ A package has a main source and its placement, extra `files`, and hooks.
 HTTPS download, which needs `sha256`. `inline` for text, `inline_b64` and
 `inline_xz` for bytes. `github: {repo, tag, asset}` for a release asset, whose
 `asset` may be a glob. `github_file: {repo, commit, path}` for a file of a
-repository, checked against the commit. `sha256` is checked whenever it is
+repository, checked against the commit. `google_drive: ID` for a file shared
+on Google Drive, which needs `sha256`. `sha256` is checked whenever it is
 given.
 
 **Placements.** `to: /file` copies the file, or one `member` of an archive.

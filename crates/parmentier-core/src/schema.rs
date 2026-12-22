@@ -64,6 +64,7 @@ mod tests {
                 "a: {{github_file: {{repo: o/r, commit: {COMMIT}, path: a/b.ini, branch: main}}, to: /b.ini}}"
             ),
             "a:\n  files:\n    /x.ini: {inline: '[a]'}\n    /y.bin: {path: y.zip, member: y.bin}".to_owned(),
+            format!("a: {{google_drive: 1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP, sha256: {SHA}, folder: {{from: 'x*', to: /}}}}"),
             "a: {post: 'log.info(1)'}".to_owned(),
             "a: {path: a.zip, unpack: /, transform: {path: t.luau}, check: x}".to_owned(),
         ]
@@ -135,6 +136,16 @@ mod tests {
                 "a: {github_file: {repo: o/r, commit: abc123, path: a}, to: /a}".to_owned(),
             ),
             ("bad sha256", "a: {path: a, sha256: abc, to: /a}".to_owned()),
+            (
+                "drive without sha256",
+                "a: {google_drive: 1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP, unpack: /}".to_owned(),
+            ),
+            (
+                "drive link",
+                format!(
+                    "a: {{google_drive: 'https://drive.google.com/file/d/x', sha256: {SHA}, unpack: /}}"
+                ),
+            ),
             (
                 "extract from /",
                 "a: {path: a.zip, extract: {'/x/**': /x/}}".to_owned(),

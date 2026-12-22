@@ -153,6 +153,7 @@ use `to`".
 | `inline_xz`   | The file xz-compressed, then base64           | None                                                      | Yes              |
 | `github`      | `{repo, tag, asset}`, a release asset         | Required only when the release publishes no digest        | Yes              |
 | `github_file` | `{repo, commit, path, branch?}`, a repo file  | Optional; the commit's git blob hash is always checked    | Yes              |
+| `google_drive`| A shared file's id, the part after `/file/d/` | **Required**                                              | Yes              |
 
 A key a source does not take is refused: `sha256` beside `inline`, `newline`
 beside `path`, `member` beside `unpack`. Text is never an archive, so an
@@ -277,6 +278,26 @@ move. parmentier lists the commit's tree through the GitHub API (one request per
 commit) and checks the download against the git blob hash and size that the
 commit records. This is ported from wiiform's `github.rs` (`RepoFile::find`,
 `BlobCheck`). The file comes from the commit even when `branch` is given.
+
+**google_drive**
+
+```yaml
+ctgp-dx:
+  # https://drive.google.com/file/d/1ZI7vtjWWDpxB83WZhK5gbdr1kciom_ZS
+  google_drive: 1ZI7vtjWWDpxB83WZhK5gbdr1kciom_ZS
+  sha256: …
+  unpack: /
+```
+
+The id is the part after `/file/d/` in the file's link; the link itself is
+refused. Drive publishes no digest, so `sha256` is required, as with `url`.
+parmentier asks `drive.usercontent.google.com/download?id=…&export=download&confirm=t`:
+`confirm=t` skips the virus-scan page Drive shows for large files. Drive
+answers with the file as an attachment, or with a page. A page is never taken
+for the file: its title names the failure. "Quota exceeded" means the file was
+downloaded too often lately, and says to try again in a day or to download it
+by hand and use `path`. A 404 means no file has the id, or it is not shared
+with anyone who has the link.
 
 ### 2.5 Placement
 
@@ -698,6 +719,7 @@ With `--offline`, every job must already be in the cache:
 | `plan.rs`              | New.                                                                                                                                                                                                   |
 | `fetch/mod.rs`         | Ported from `source.rs` (`stage`, `expected_sha256`), rewritten as jobs.                                                                                                                               |
 | `fetch/http.rs`        | Ported from `wad/https.rs` (`CLIENT`, `allowed_url`, `fetch`, `download`). New: a `Transport` setting for extra root certificates and API base URLs, used by tests.                                   |
+| `fetch/drive.rs`       | New: Google Drive downloads, which tell the file from Drive's pages.                                                                                                                                   |
 | `fetch/github.rs`      | Ported from `github.rs` (`find`, `RepoFile::find`, `check_branch`, `tree`, `BlobCheck`). New: asset globs, one metadata request per release.                                                          |
 | `fetch/inline.rs`      | Ported from `source.rs` (`unxz`).                                                                                                                                                                      |
 | `fetch/text.rs`        | New.                                                                                                                                                                                                   |
@@ -1468,6 +1490,7 @@ Answers so far. Any of them can be reopened.
 | M2  | INI                               | Sections and `key=value` only, in order; duplicates refused; comments dropped. hekate's `{caption}` menu lines are not read: a recipe that needs them writes the whole file. |
 | M2  | Schema names                      | A Generator's package is named after its keys type, which the Generator renames: `App` for `apps`.                                                                        |
 | M2+ | 7z archives                       | Read with `sevenz-rust2` and unpacked into the cache, as solid RARs are, with RAR's checks. For mods that ship only as .7z, such as CHAO5. |
+| M2+ | `google_drive` source             | A source of its own rather than a `url`: it builds the URL, skips the virus-scan page, and names a quota page instead of reporting a SHA-256 mismatch. `sha256` is required. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 

@@ -103,6 +103,11 @@
       },
       "pattern": "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$"
     },
+    "DriveId": {
+      "description": "A Google Drive file's id: the part after /file/d/ in its link, such as\n1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{10,}$"
+    },
     "Extract": {
       "description": "Globs over the archive's paths (*, **, ?, [...], {a,b}; * stops at /),\neach to a folder. A matching file loses the folders its glob names before\n** (or all of them without one). Files no glob matches are left out; a glob\nmatching nothing, or a file matching two, is an error.",
       "type": "object",
@@ -480,6 +485,33 @@
           "required": [
             "github_file"
           ]
+        },
+        {
+          "description": "A file shared on Google Drive, which nothing but its SHA-256 vouches for.",
+          "type": "object",
+          "properties": {
+            "google_drive": {
+              "$ref": "#/$defs/DriveId"
+            },
+            "sha256": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "google_drive",
+            "sha256"
+          ]
         }
       ]
     },
@@ -595,6 +627,11 @@
             {
               "required": [
                 "github_file"
+              ]
+            },
+            {
+              "required": [
+                "google_drive"
               ]
             },
             {
@@ -989,6 +1026,43 @@
           "additionalProperties": false,
           "required": [
             "github_file"
+          ]
+        },
+        {
+          "description": "A file shared on Google Drive, which nothing but its SHA-256 vouches for.",
+          "type": "object",
+          "properties": {
+            "google_drive": {
+              "$ref": "#/$defs/DriveId"
+            },
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArchivePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sha256": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "google_drive",
+            "sha256"
           ]
         }
       ]

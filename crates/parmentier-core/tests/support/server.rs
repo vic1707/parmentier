@@ -19,6 +19,8 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivateKeyD
 #[derive(Clone)]
 pub enum Reply {
     Ok(Vec<u8>),
+    /// A file sent as an attachment, as Google Drive sends one.
+    Attachment(Vec<u8>),
     /// A redirect to a path of this server.
     Redirect(String),
     /// A redirect to any URL.
@@ -108,7 +110,8 @@ impl Server {
         self.requests.lock().unwrap().clone()
     }
 
-    /// A transport trusting only this server, with GitHub's three hosts on it.
+    /// A transport trusting only this server, with GitHub's three hosts and
+    /// Google Drive on it.
     pub fn transport(&self) -> Transport {
         Transport {
             roots: Roots::Only(vec![self.root.clone()]),
@@ -116,6 +119,7 @@ impl Server {
             github_download: BaseUrl::parse(&self.url("/dl/")).unwrap(),
             github_raw: BaseUrl::parse(&self.url("/raw/")).unwrap(),
             github_token: None,
+            google_drive: BaseUrl::parse(&self.url("/drive/")).unwrap(),
         }
     }
 }
@@ -153,8 +157,13 @@ fn serve(
         authorization,
     });
     let reply = routes.lock().unwrap().get(&path).cloned();
+    let mut attachment = false;
     let (status, location, body) = match reply {
         Some(Reply::Ok(body)) => ("200 OK".to_owned(), None, body),
+        Some(Reply::Attachment(body)) => {
+            attachment = true;
+            ("200 OK".to_owned(), None, body)
+        }
         Some(Reply::Redirect(to)) => (
             "302 Found".to_owned(),
             Some(format!("{base}{}", to.trim_start_matches('/'))),
@@ -168,6 +177,9 @@ fn serve(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
+    if attachment {
+        head.push_str("Content-Disposition: attachment; filename=\"f.bin\"\r\n");
+    }
     if let Some(location) = location {
         head.push_str(&format!("Location: {location}\r\n"));
     }

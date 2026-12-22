@@ -13,7 +13,7 @@ use super::{
     keyed::{self, Implicit, Known, KnownKeys, NoKeys, One, Tagged},
     op::{Extract, Folder},
     path::{DirPath, FilePath},
-    source::{ArchivePath, Base64, GithubAsset, GithubFile, HttpsUrl, LocalPath, Newline},
+    source::{ArchivePath, Base64, DriveId, GithubAsset, GithubFile, HttpsUrl, LocalPath, Newline},
 };
 use crate::hash::Sha256;
 
@@ -33,7 +33,7 @@ use crate::hash::Sha256;
     "allOf" = [{"anyOf": [
         {"required": ["path"]}, {"required": ["url"]}, {"required": ["inline"]},
         {"required": ["inline_b64"]}, {"required": ["inline_xz"]}, {"required": ["github"]},
-        {"required": ["github_file"]}, {"required": ["files"]}, {"required": ["post"]},
+        {"required": ["github_file"]}, {"required": ["google_drive"]}, {"required": ["files"]}, {"required": ["post"]},
         {"required": ["check"]}
     ]}]
     )
@@ -75,6 +75,7 @@ const SOURCES: &[&str] = &[
     "inline_xz",
     "github",
     "github_file",
+    "google_drive",
 ];
 
 /// A package's main source, with its options and its placement.
@@ -141,6 +142,14 @@ pub enum Main {
         #[serde(flatten)]
         placement: One<Placement>,
     },
+    /// A file shared on Google Drive, which nothing but its SHA-256 vouches for.
+    GoogleDrive {
+        google_drive: DriveId,
+        sha256: Sha256,
+        transform: Option<Hook>,
+        #[serde(flatten)]
+        placement: One<Placement>,
+    },
 }
 
 impl Tagged for Main {
@@ -154,6 +163,7 @@ impl Tagged for Main {
         "inline_xz",
         "github",
         "github_file",
+        "google_drive",
         "sha256",
         "newline",
         "transform",
@@ -180,7 +190,8 @@ impl Main {
             | Self::InlineB64 { transform, .. }
             | Self::InlineXz { transform, .. }
             | Self::Github { transform, .. }
-            | Self::GithubFile { transform, .. } => transform.as_ref(),
+            | Self::GithubFile { transform, .. }
+            | Self::GoogleDrive { transform, .. } => transform.as_ref(),
         }
     }
 }
@@ -263,6 +274,13 @@ pub enum Source {
         member: Option<ArchivePath>,
         transform: Option<Hook>,
     },
+    /// A file shared on Google Drive, which nothing but its SHA-256 vouches for.
+    GoogleDrive {
+        google_drive: DriveId,
+        sha256: Sha256,
+        member: Option<ArchivePath>,
+        transform: Option<Hook>,
+    },
 }
 
 impl Tagged for Source {
@@ -276,6 +294,7 @@ impl Tagged for Source {
         "inline_xz",
         "github",
         "github_file",
+        "google_drive",
         "sha256",
         "newline",
         "member",
@@ -292,7 +311,8 @@ impl Source {
             | Self::InlineB64 { transform, .. }
             | Self::InlineXz { transform, .. }
             | Self::Github { transform, .. }
-            | Self::GithubFile { transform, .. } => transform.as_ref(),
+            | Self::GithubFile { transform, .. }
+            | Self::GoogleDrive { transform, .. } => transform.as_ref(),
         }
     }
 }
@@ -339,6 +359,12 @@ pub enum Archive {
         sha256: Option<Sha256>,
         transform: Option<Hook>,
     },
+    /// A file shared on Google Drive, which nothing but its SHA-256 vouches for.
+    GoogleDrive {
+        google_drive: DriveId,
+        sha256: Sha256,
+        transform: Option<Hook>,
+    },
 }
 
 impl Tagged for Archive {
@@ -350,6 +376,7 @@ impl Tagged for Archive {
         "inline_xz",
         "github",
         "github_file",
+        "google_drive",
     ];
     const KEYS: &'static [&'static str] = &[
         "path",
@@ -358,6 +385,7 @@ impl Tagged for Archive {
         "inline_xz",
         "github",
         "github_file",
+        "google_drive",
         "sha256",
         "transform",
     ];
@@ -377,7 +405,8 @@ impl Archive {
             | Self::InlineB64 { transform, .. }
             | Self::InlineXz { transform, .. }
             | Self::Github { transform, .. }
-            | Self::GithubFile { transform, .. } => transform.as_ref(),
+            | Self::GithubFile { transform, .. }
+            | Self::GoogleDrive { transform, .. } => transform.as_ref(),
         }
     }
 }

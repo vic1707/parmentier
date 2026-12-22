@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 //! The fetch phase: every job of the plan becomes a verified blob.
+mod drive;
 pub mod github;
 pub mod http;
 
@@ -102,7 +103,7 @@ pub fn fetch(
 /// Whether some job cannot be served from the cache alone.
 fn needs_network(plan: &Plan, cache: &Cache) -> bool {
     plan.jobs.keys().any(|key| match key {
-        JobKey::Url(_, sha256) => cache.blob(*sha256).is_none(),
+        JobKey::Url(_, sha256) | JobKey::GoogleDrive(_, sha256) => cache.blob(*sha256).is_none(),
         JobKey::Github(_, sha256) => sha256.is_none_or(|sha256| cache.blob(sha256).is_none()),
         JobKey::GithubFile(file, _) => checked_blob(cache, file).is_none(),
         JobKey::Path(..) | JobKey::Bytes(_) | JobKey::Xz(_) => false,
@@ -159,6 +160,25 @@ impl Fetcher<'_> {
                 }
                 let http = self.online(&format!("{url} is not in the cache"))?;
                 self.download(http, url, *sha256)
+            }
+            JobKey::GoogleDrive(id, sha256) => {
+                if let Some(blob) = self.cache.blob(*sha256) {
+                    return Ok(blob);
+                }
+                let http = self.online(&format!("google_drive {id} is not in the cache"))?;
+                let url = drive::url(http, id).map_err(|reason| ErrorKind::Download {
+                    url: format!("google_drive {id}"),
+                    reason,
+                })?;
+                self.observer.progress(&format!("downloading {url}"));
+                let mut pending = self.cache.pending()?;
+                drive::download(http, &url, &mut pending).map_err(|reason| {
+                    ErrorKind::Download {
+                        url: url.to_string(),
+                        reason,
+                    }
+                })?;
+                self.cache.store(pending, Some(*sha256))
             }
             JobKey::Github(asset, sha256) => {
                 if let Some(blob) = sha256.and_then(|sha256| self.cache.blob(sha256)) {

@@ -254,6 +254,26 @@ fn is_plain_https(url: &Url) -> bool {
 )]
 pub struct HttpsUrl(Url);
 
+fn is_drive_id(text: &str) -> bool {
+    text.len() >= 10
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+}
+
+/// A Google Drive file's id: the part after /file/d/ in its link, such as
+/// 1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP.
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom, Deref),
+    validators(
+        predicate(with = is_drive_id, error_name = NotADriveId)
+            => "a Google Drive id is the letters, digits, _ and - after /file/d/ in the file's link",
+    ),
+    attrs(schemars(extend("pattern" = "^[A-Za-z0-9_-]{10,}$"))),
+)]
+pub struct DriveId(String);
+
 /// An asset of a tagged GitHub release.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -336,6 +356,18 @@ mod tests {
             "file:///etc/passwd",
         ] {
             assert!(bad.parse::<HttpsUrl>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn drive_ids_are_only_the_id() {
+        assert!(DriveId::try_from("1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP".to_owned()).is_ok());
+        for bad in [
+            "https://drive.google.com/file/d/1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP",
+            "1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP&x=y",
+            "short",
+        ] {
+            assert!(DriveId::try_from(bad.to_owned()).is_err(), "{bad}");
         }
     }
 

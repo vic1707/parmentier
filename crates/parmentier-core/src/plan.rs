@@ -21,7 +21,7 @@ use crate::{
         op::{Extract, Folder},
         package::{self, Archive, Main, Package, Source},
         path::{DirPath, FilePath, RelativePath, TreePath},
-        source::{ArchivePath, GithubAsset, GithubFile, HttpsUrl, LocalPath},
+        source::{ArchivePath, DriveId, GithubAsset, GithubFile, HttpsUrl, LocalPath},
     },
     sys,
 };
@@ -57,6 +57,7 @@ pub enum JobKey {
     Xz(Vec<u8>),
     Github(GithubAsset, Option<Sha256>),
     GithubFile(GithubFile, Option<Sha256>),
+    GoogleDrive(DriveId, Sha256),
 }
 
 /// The source as the recipe names it, for notices and `parm check`.
@@ -69,6 +70,7 @@ impl fmt::Display for JobKey {
             Self::Xz(compressed) => write!(formatter, "inline_xz, {} bytes", compressed.len()),
             Self::Github(asset, _) => write!(formatter, "{asset}"),
             Self::GithubFile(file, _) => write!(formatter, "{file}"),
+            Self::GoogleDrive(id, _) => write!(formatter, "google_drive {id}"),
         }
     }
 }
@@ -418,6 +420,11 @@ impl Planner {
                 sha256,
                 ..
             } => JobKey::GithubFile(github_file.clone(), *sha256),
+            Archive::GoogleDrive {
+                google_drive,
+                sha256,
+                ..
+            } => JobKey::GoogleDrive(google_drive.clone(), *sha256),
         };
         Ok(Placement {
             job: self.add(job, &at),
@@ -501,6 +508,15 @@ impl Planner {
                 placement,
                 ..
             } => (JobKey::GithubFile(github_file.clone(), *sha256), placement),
+            Main::GoogleDrive {
+                google_drive,
+                sha256,
+                placement,
+                ..
+            } => (
+                JobKey::GoogleDrive(google_drive.clone(), *sha256),
+                placement,
+            ),
         };
         let (op, member) = match &placement.0 {
             package::Placement::To { to, member } => (Op::To(to.clone()), member.clone()),
@@ -553,6 +569,12 @@ impl Planner {
                 member,
                 ..
             } => (JobKey::GithubFile(github_file.clone(), *sha256), member),
+            Source::GoogleDrive {
+                google_drive,
+                sha256,
+                member,
+                ..
+            } => (JobKey::GoogleDrive(google_drive.clone(), *sha256), member),
         };
         Ok(Placement {
             job: self.add(job, &at),
