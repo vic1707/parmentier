@@ -198,6 +198,74 @@ impl Tree {
         Ok(())
     }
 
+    /// The file at `path`, if there is one.
+    pub fn file(&self, path: &TreePath) -> Option<&Node> {
+        self.files.get(&self.profile.fold(path))
+    }
+
+    /// The package that made the folder at `path`, if there is one.
+    pub fn folder_owner(&self, path: &TreePath) -> Option<&Name> {
+        let folder = self.folders.get(&self.profile.fold(path))?;
+        Some(&folder.owner)
+    }
+
+    /// Whether `path` is a folder of the tree. The root always is.
+    pub fn is_folder(&self, path: &TreePath) -> bool {
+        path.is_root() || self.folders.contains_key(&self.profile.fold(path))
+    }
+
+    /// Writes a file for a hook of `node.owner`: its own file is replaced,
+    /// another package's goes through `policy`.
+    pub fn write(
+        &mut self,
+        node: Node,
+        policy: Collisions,
+        readers: &mut Readers,
+    ) -> Result<(), String> {
+        let key = self.profile.fold(&node.path);
+        match self.files.get_mut(&key) {
+            Some(own) if own.owner == node.owner => {
+                own.blob = node.blob;
+                own.mode = node.mode;
+                Ok(())
+            }
+            _ => self.add_file(node, policy, readers),
+        }
+    }
+
+    /// Sets a file's permission bits.
+    pub fn set_mode(&mut self, path: &TreePath, mode: u32) -> Result<(), String> {
+        let key = self.profile.fold(path);
+        let file = self
+            .files
+            .get_mut(&key)
+            .ok_or_else(|| format!("{path} is not a file of the tree"))?;
+        file.mode = mode;
+        Ok(())
+    }
+
+    /// Removes a file, or a folder and everything in it, and returns what
+    /// was removed: its files and its folders.
+    pub fn remove(&mut self, path: &TreePath) -> Result<(Vec<Node>, Vec<TreePath>), String> {
+        if path.is_root() {
+            return Err("the root cannot be removed".into());
+        }
+        let key = self.profile.fold(path);
+        if let Some(file) = self.files.remove(&key) {
+            return Ok((vec![file], Vec::new()));
+        }
+        if !self.folders.contains_key(&key) {
+            return Err(format!("{path} is not in the tree"));
+        }
+        let inside = |other: &String| *other == key || other.starts_with(&format!("{key}/"));
+        let files = take(&mut self.files, inside).into_values().collect();
+        let folders = take(&mut self.folders, inside)
+            .into_values()
+            .map(|folder| folder.path)
+            .collect();
+        Ok((files, folders))
+    }
+
     /// Checks every path and size against the profile.
     pub fn validate(&self) -> Result<(), String> {
         for folder in self.folders.values() {
@@ -209,6 +277,15 @@ impl Tree {
         }
         Ok(())
     }
+}
+
+/// Takes the entries of `map` whose keys `pick` chooses.
+fn take<V>(map: &mut BTreeMap<String, V>, pick: impl Fn(&String) -> bool) -> BTreeMap<String, V> {
+    let (taken, kept) = std::mem::take(map)
+        .into_iter()
+        .partition(|(key, _)| pick(key));
+    *map = kept;
+    taken
 }
 
 #[cfg(test)]

@@ -39,7 +39,8 @@ const RESERVED: [&str; 22] = [
 ];
 
 impl Profile {
-    fn is_fat(self) -> bool {
+    /// Whether the filesystem ignores case.
+    pub(crate) fn is_fat(self) -> bool {
         matches!(self, Self::Fat32 | Self::Exfat)
     }
 

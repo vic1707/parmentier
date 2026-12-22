@@ -178,6 +178,18 @@ pub enum Collisions {
 )]
 pub struct ByteSize(u64);
 
+/// The size in the largest unit that states it exactly, such as 256 MiB.
+impl fmt::Display for ByteSize {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = **self;
+        let (shift, unit) = [(40, "TiB"), (30, "GiB"), (20, "MiB"), (10, "KiB")]
+            .into_iter()
+            .find(|(shift, _)| bytes.trailing_zeros() >= *shift)
+            .unwrap_or((0, "B"));
+        write!(formatter, "{} {unit}", bytes >> shift)
+    }
+}
+
 /// A size as written: a number of bytes, or a number and a unit.
 #[derive(Deserialize, JsonSchema)]
 #[serde(untagged, expecting = "a size, such as 8 GiB")]

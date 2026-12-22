@@ -7,7 +7,7 @@ use crate::error::{ErrorKind, Location, Result};
 
 const MAX_DEPTH: usize = 24;
 
-fn options() -> serde_saphyr::Options {
+pub(crate) fn options() -> serde_saphyr::Options {
     serde_saphyr::options! {
         merge_keys: MergeKeyPolicy::Error,
         reject_unsupported_tags: true,

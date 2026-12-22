@@ -117,6 +117,9 @@ pub enum ErrorKind {
     Github(String),
     #[error("{0}")]
     Archive(String),
+    /// A hook failed, or stopped the build.
+    #[error("{0}")]
+    Hook(String),
     #[error("{0}")]
     Collision(String),
     #[error("{0}")]
