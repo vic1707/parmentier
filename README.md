@@ -104,7 +104,8 @@ error: /a:b: "a:b" holds ':', which FAT32 cannot store
 ## Generators
 
 A program built on `parmentier-core` can add its own target keys, such as
-`apps` for Homebrew Channel apps. See
+`apps` for Homebrew Channel apps, and get `parm`'s whole command line with
+them in one line: `parmentier::main::<(Apps,)>("apps-parm", version)`. See
 [docs/generators.md](docs/generators.md) and
 [`examples/apps-generator`](examples/apps-generator).
 

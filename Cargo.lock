@@ -124,6 +124,7 @@ name = "apps-generator"
 version = "0.1.0"
 dependencies = [
  "jsonschema",
+ "parmentier",
  "parmentier-core",
  "schemars",
  "serde",

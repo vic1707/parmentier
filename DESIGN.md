@@ -50,7 +50,7 @@ come from this revision.
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | License      | 0BSD. Every source file starts with `// SPDX-License-Identifier: 0BSD`. Code ported from wiiform is relicensed by its author. Dependencies must have permissive licenses, checked by a tool (see [16](#16-licenses-of-dependencies)).                                       |
 | Platforms    | Linux and macOS in v1. Everything that differs by OS sits in `sys/` (`sys/unix.rs`). Windows is added later as `sys/windows.rs`, without touching other modules.                                                                                                             |
-| Workspace    | `parmentier-core` is the library: no clap, no process exit, no printing. `parmentier` is the CLI crate; its binary is `parm`. wiiform will depend on `parmentier-core`.                                                                                                                                           |
+| Workspace    | `parmentier-core` is the library: no clap, no process exit, no printing. `parmentier` is the CLI crate: a library generic over Generators, and the binary `parm`. wiiform will depend on both.                                                                                                                     |
 | Phases       | Parse, plan, fetch, place, hooks, validate, publish. Each phase is a function from one data type to the next. Nothing fetches while deserializing: no thread-local `Scope`, unlike wiiform.                                                                                 |
 | Recipe shape | A target holds a **map of packages**, keyed by name, like wiiform's `apps`. There is no list of entries and no target-level hooks: every hook belongs to a package.                                                                                                         |
 | Example test | `examples/switch-basic.yaml` pins real releases with real hashes. Its test seeds a temporary cache with small synthetic archives stored under those real hashes, then builds with `--offline`. The cache trusts a blob's name (see [The cache](#7-the-cache)). |
@@ -718,8 +718,11 @@ With `--offline`, every job must already be in the cache:
 | `publish.rs`           | Ported from wiiform-cli `workflow.rs` (`publish`, `validate_output`).                                                                                                                                  |
 | `sys/unix.rs`          | Ported from `files.rs` (the `O_NONBLOCK` open) and wiiform-cli `workflow.rs` (`renameat_with` and `NOREPLACE`). New: modes.                                                                  |
 
-`parmentier/src` (the CLI, binary `parm`): `main.rs` and `cli.rs`. Both are new: clap, anyhow,
-printing, exit codes.
+`parmentier/src` (the CLI): `lib.rs` and `main.rs`. Both are new: clap,
+anyhow, printing, exit codes. `lib.rs` holds the command line, generic over
+the Generators: `main::<G>(name, version)` runs it as a program of its own,
+and `Cli` nests in another program's clap command, with `Cli::run::<G>()`
+and `report`. `main.rs` is `parm`: `main::<()>("parm", …)`.
 
 `examples/apps-generator`: a crate that ports wiiform's `device/app.rs`
 (`App`, `app_folder`, `with_boot_file`) as a `Generator`. It is not part of the
@@ -1133,7 +1136,8 @@ after the hooks, for archives and `files` alike. This is wiiform's
 `app_folder` and `with_boot_file`. Its tests build a recipe with `apps` and
 `packages` through the full pipeline, check that errors keep their lines,
 and check that the schema holds `apps` and agrees with the parser.
-`cargo run -p apps-generator --example schema` prints that schema.
+Its binary, `apps-parm`, is parmentier's command with `apps`, made with
+`parmentier::main::<(Apps,)>`; `apps-parm schema` prints that schema.
 
 ## 12. Errors
 
@@ -1450,6 +1454,7 @@ Answers so far. Any of them can be reopened.
 | M2  | Hook writes                       | A hook's writes belong to its package. Its own files are replaced; another package's go through the policy. `remove` takes any file or folder.                            |
 | M2  | INI                               | Sections and `key=value` only, in order; duplicates refused; comments dropped. hekate's `{caption}` menu lines are not read: a recipe that needs them writes the whole file. |
 | M2  | Schema names                      | A Generator's package is named after its keys type, which the Generator renames: `App` for `apps`.                                                                        |
+| M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
 The brief asked for hooks declared with the full source model, `with`

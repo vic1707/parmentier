@@ -1,19 +1,66 @@
 // SPDX-License-Identifier: 0BSD
-//! The command line.
+//! parmentier's command line, for `parm` and for programs with Generators
+//! of their own.
+//!
+//! A program with Generators gets the whole command in one line:
+//!
+//! ```no_run
+//! fn main() -> std::process::ExitCode {
+//!     // `()` here, `(Apps, Bootmii)` in a program with Generators.
+//!     parmentier::main::<()>("wii-sd", env!("CARGO_PKG_VERSION"))
+//! }
+//! ```
+//!
+//! A program with a command line of its own can nest [`Cli`] as one of its
+//! subcommands, then call [`Cli::run`] and [`report`].
 use std::{
     env, fmt,
     io::{self, IsTerminal, Read},
     ops::Range,
     path::{Path, PathBuf},
+    process::ExitCode,
     time::Duration,
 };
 
 use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use parmentier_core::{
-    Cache, Network, Observer, Options, Recipe, Transport, plan::Plan, schema::json_schema,
+    Cache, Network, Observer, Options, Recipe, Transport, generator::Generators, plan::Plan,
+    schema::json_schema_with,
 };
+
+/// Runs the command line as `name`, reading recipes with the Generators `G`,
+/// and prints any error. `G` is `()` for none, or a tuple of up to eight.
+#[must_use]
+pub fn main<G: Generators>(name: &'static str, version: &'static str) -> ExitCode {
+    let command = Cli::command().name(name).bin_name(name).version(version);
+    let result = command
+        .try_get_matches()
+        .and_then(|matches| Cli::from_arg_matches(&matches));
+    match result {
+        Ok(cli) => match cli.run::<G>() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => report(&error),
+        },
+        // Help and the version are "errors" that clap prints to stdout.
+        Err(error) => {
+            let _ = error.print();
+            ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(1))
+        }
+    }
+}
+
+/// Prints an error from [`Cli::run`] to stderr: with the recipe's line when
+/// it names one.
+#[must_use]
+pub fn report(error: &anyhow::Error) -> ExitCode {
+    match error.downcast_ref::<Shown>() {
+        Some(shown) => eprintln!("{shown}"),
+        None => eprintln!("error: {error:#}"),
+    }
+    ExitCode::FAILURE
+}
 
 /// Builds directory trees, such as SD cards, from declarative, hash-pinned recipes.
 #[derive(Parser)]
@@ -102,7 +149,8 @@ impl Observer for Printer {
 const CACHE_VARIABLE: &str = "PARMENTIER_CACHE";
 
 impl Cli {
-    pub fn run(self) -> Result<()> {
+    /// Runs the command, reading recipes with the Generators `G`.
+    pub fn run<G: Generators>(self) -> Result<()> {
         match self.command {
             Command::Build {
                 recipe,
@@ -112,7 +160,7 @@ impl Cli {
                 base,
             } => {
                 let (source, base) = read_recipe(&recipe, base, !self.no_snippet)?;
-                let recipe = source.parse()?;
+                let recipe = source.parse::<G>()?;
                 let cache = match env::var_os(CACHE_VARIABLE) {
                     Some(root) => Cache::open(PathBuf::from(root))?,
                     None => Cache::temporary()?,
@@ -145,14 +193,14 @@ impl Cli {
                 base,
             } => {
                 let (source, base) = read_recipe(&recipe, base, !self.no_snippet)?;
-                let recipe = source.parse()?;
+                let recipe = source.parse::<G>()?;
                 let plan = parmentier_core::check(&recipe, &base, target.as_deref())
                     .map_err(|error| source.explain(error))?;
                 print_plan(&plan);
                 Ok(())
             }
             Command::Schema => {
-                print!("{}", json_schema());
+                print!("{}", json_schema_with::<G>());
                 Ok(())
             }
             Command::Cache { command } => {
@@ -198,7 +246,7 @@ struct Source {
 
 /// An error written out in full, with the recipe's line it names.
 #[derive(Debug)]
-pub struct Shown(String);
+struct Shown(String);
 
 impl fmt::Display for Shown {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -209,8 +257,8 @@ impl fmt::Display for Shown {
 impl std::error::Error for Shown {}
 
 impl Source {
-    fn parse(&self) -> Result<Recipe> {
-        Recipe::parse(&self.text).map_err(|error| self.explain(error))
+    fn parse<G: Generators>(&self) -> Result<Recipe<G>> {
+        Recipe::parse_with::<G>(&self.text).map_err(|error| self.explain(error))
     }
 
     /// The error, shown with the recipe's line it names, or else after the

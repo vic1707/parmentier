@@ -49,8 +49,42 @@ parmentier_core::build(&recipe, &out, &options)?;
 ```
 
 `Recipe::parse(text)` is `Recipe::parse_with::<()>(text)`: no Generators.
-The `parm` command reads recipes that way, so a recipe with `apps` needs your
-own program, not `parm`.
+The `parm` command reads recipes that way, so it refuses `apps`.
+
+## Your own command
+
+The `parmentier` crate gives your program parmentier's whole command line,
+`build`, `check`, `schema` and `cache`, with your Generators:
+
+```rust
+fn main() -> std::process::ExitCode {
+    parmentier::main::<(Apps, Bootmii)>("wii-sd", env!("CARGO_PKG_VERSION"))
+}
+```
+
+`wii-sd schema` then prints the schema with your keys, and errors show the
+recipe's line as `parm`'s do. The cache is `PARMENTIER_CACHE`, shared with
+`parm`.
+
+A program with a command line of its own nests `parmentier::Cli` as one of
+its subcommands; it is a clap `Parser`:
+
+```rust
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Builds the SD card.
+    Sd(parmentier::Cli),
+    // …
+}
+
+// …
+Command::Sd(cli) => match cli.run::<(Apps, Bootmii)>() {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(error) => parmentier::report(&error),
+},
+```
+
+`report` prints the error with the recipe's line, as `parm` does.
 
 Reading a Generator's value straight from the recipe, with no type erasure,
 keeps line numbers: an error inside `apps` names its own line.
@@ -228,10 +262,7 @@ GitHub asset or file. The paths are checked against the target's profile.
    `json_schema_with::<G>()` with the `jsonschema` crate. Both must agree on
    every one.
 
-To see the schema, print it:
-
-```rust
-print!("{}", json_schema_with::<(Apps,)>());
-```
-
-`cargo run -p apps-generator --example schema` does that for `apps`.
+To see the schema, run your command's `schema`.
+`cargo run -p apps-generator -- schema` does that for `apps`, through the
+example's own command, `apps-parm`. Its tests in `tests/command.rs` run that
+command as a user would.

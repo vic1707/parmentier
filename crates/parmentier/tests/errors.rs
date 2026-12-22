@@ -66,3 +66,17 @@ fn no_snippet_names_the_line_only() {
     );
     assert!(!error.contains("secret"), "{error}");
 }
+
+#[test]
+fn parm_knows_no_generator_key() {
+    let error = check(
+        "parmentier: 1\ntargets:\n  usb:\n    profile: fat32\n    apps: {}\n",
+        &[],
+    );
+    assert!(
+        error.starts_with(
+            "error: unknown key `apps`: a target takes profile, collisions, packages\n"
+        ),
+        "{error}"
+    );
+}
