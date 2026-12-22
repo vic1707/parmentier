@@ -1,8 +1,8 @@
 # parmentier
 
 parmentier builds a folder, such as an SD card's contents, from a declarative
-recipe. Every download is pinned by its SHA-256, so the same recipe always
-builds the same files. Nothing reaches the output until the whole tree is
+recipe. Every download is pinned by its SHA-256, in the recipe or in its
+lock, so the same recipe always builds the same files. Nothing reaches the output until the whole tree is
 fetched, placed and checked.
 
 The project, its crates and its files are named `parmentier`. Its command is
@@ -57,7 +57,8 @@ A package has a main source and its placement, extra `files`, and hooks.
 **Sources.** `path` for a local file, relative to the recipe. `url` for an
 HTTPS download, which needs `sha256`. `inline` for text, `inline_b64` and
 `inline_xz` for bytes. `github: {repo, tag, asset}` for a release asset, whose
-`asset` may be a glob. `github_file: {repo, commit, path}` for a file of a
+`tag` may be `latest` or a version range such as `^1.12`, and whose `asset`
+may be a glob. `github_file: {repo, commit, path}` for a file of a
 repository, checked against the commit. `github_tree: {repo, commit, path}`
 for the files of a commit that the `path` glob matches, each checked against
 the commit and placed as an archive's. `google_drive: ID` for a file shared
@@ -89,6 +90,29 @@ Without `PARMENTIER_CACHE`, each build downloads into a temporary cache. Set
 it to a folder to keep downloads between builds. `parm build --offline` then
 uses the cache only. `parm cache gc` removes partial downloads and old files.
 `parm cache verify` hashes every cached file again.
+
+## The lock
+
+`parmentier.lock`, beside the recipe, records what each GitHub source
+resolved to: the release a `latest` tag or a range named, the asset a glob
+matched, and each file's SHA-256. One lock serves every recipe of its folder.
+A build then asks GitHub nothing, and `--offline` works for every source.
+
+- `parm build` uses the lock and adds what it lacks. A build of every target
+  also drops the entries the recipe no longer uses.
+- `parm build --locked` stops instead, for CI.
+- `parm lock RECIPE` resolves what the lock lacks, without building.
+- `parm update RECIPE [PACKAGE…]` resolves again the packages named, or all
+  of them: a `latest` tag or a range moves to the newest release.
+- A recipe read from stdin, such as one decrypted by sops, needs
+  `--lock-as NAME`, its name in the lock of the `--base` folder. Without it,
+  it builds without a lock.
+
+A release asset GitHub states no SHA-256 for, with none in the recipe, is
+locked with the SHA-256 of its first download. Inline files are never written
+to the lock.
+
+## Progress
 
 Each download is named by its package when it starts. On a terminal, the last
 line then counts the bytes each download has received; elsewhere, a `still

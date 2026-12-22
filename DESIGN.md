@@ -1403,21 +1403,41 @@ at the end of M1 and M2.
 
 ## 18. M3 design notes
 
-No code yet. These notes shape M1 so M3 needs no rework.
+Written before M1, to shape it. What M3 built is described in each section.
 
 ### 18.1 Lockfile
 
-`parm lock RECIPE` writes `parmentier.lock` beside the recipe.
-`parm update RECIPE [PACKAGE…]` refreshes it, all of it or the named
-packages. A lock lists, per job: the resolved tag (from `latest` or a semver
-range such as `^1.12`), the resolved asset name (from a glob), the download
-URL, and the `sha256`. It records the hash of the recipe it was made from, and
-the time it was made, for the formats that store times.
+Built in M3. `parmentier.lock` sits in the recipe's folder and holds a table
+per recipe file, `[recipe."settings.yml"]`, with arrays of entries for
+`github`, `github_file` and `github_tree` sources. Other sources pin
+themselves in the recipe. Entries are sorted, so a change is a small diff.
 
-When a lock exists, `build` uses it and only it. A recipe that changed since
-the lock stops the build with "run parm lock". `--offline` then works for
-every source, since every hash is known. The lock's hash replaces the build
-identity as the seed of `math.random`.
+- **`github`:** keyed by the recipe's `repo`, `tag` and `asset`. It records
+  the resolved tag, the asset's name, its URL and its SHA-256.
+- **`github_file`:** keyed by `repo`, `commit`, `path` and `branch`. It records
+  the git blob (hash and size) and the SHA-256.
+- **`github_tree`:** keyed by `repo`, `commit` and the glob. It records each
+  matched file: path, git blob, whether it is executable, and SHA-256.
+
+A tag is exact, `latest` (the release GitHub marks as latest), or a semver
+range. A range takes the highest release whose tag reads as a version
+(`v1.2.3`, `1.2.3`, `1.2` as 1.2.0), among the newest 1000, skipping drafts,
+and the releases GitHub marks as prereleases unless the range names a
+prerelease itself.
+
+An entry is used when the recipe's `sha256`, if any, agrees with it.
+Otherwise the source is resolved again, or, with `--locked`, the build stops
+with "run parm lock". A locked source downloads straight from its URL:
+GitHub's API is never asked. A file's download is checked against both its git
+blob and its SHA-256.
+
+Two changes from the notes above:
+
+- The lock records no hash of the recipe, nor a time. Each entry is matched
+  to its source instead, so a recipe edited by Renovate only resolves the
+  sources that changed.
+- The lock does not seed `math.random`. The build identity already holds every
+  file's SHA-256, which the lock decides.
 
 ### 18.2 `sync`
 
@@ -1541,11 +1561,12 @@ Answers so far. Any of them can be reopened.
 | M3  | macOS litter and the archive bit  | parmentier never cleans a card on its own: no removing `._*` or `.DS_Store`, no clearing the archive bit. It writes with plain file calls, which make no `._*` files. Files it does not own are left alone. |
 | M3  | Images and zips                   | Not in M3: nothing needs them. A diff never looks inside them: it compares the tree built from the recipe (from the cache, or downloaded again) with the card. |
 | M3  | What the lock resolves            | A `github` tag may be `latest` or a version range such as `^1.12`, and an asset a glob. The lock records the tag, the asset's name, its URL and its SHA-256, and each `github_file` and `github_tree` file's git blob. `parm lock` writes what is missing; `parm update [PACKAGE…]` resolves again; `build` locks what is missing and never moves what is locked; `build --locked` stops instead. Inline sources are never locked. |
-| M3  | The lock's shape                  | One `parmentier.lock` per folder, in TOML: `[recipe."settings.yml"]` with the recipe's SHA-256, then arrays of entries (`[[recipe."settings.yml".github]]`…), sorted. A recipe from stdin needs `--lock-as NAME`, or builds without a lock. |
+| M3  | The lock's shape                  | One `parmentier.lock` per folder, in TOML: `[recipe."settings.yml"]` with arrays of entries (`[[recipe."settings.yml".github]]`…), sorted. A recipe from stdin needs `--lock-as NAME`, or builds without a lock. |
 | M3  | Parts of a target                 | A target may split its packages into named `parts`, which all go in its tree. A `Part` is its own type, not a target: packages and Generator keys, but no profile, no `collisions` and no parts of its own, so the type is not recursive. Two parts, or a part and the target, writing one path is an error, whatever `collisions` says. Errors and `sync` name the part: "sd › mk8 › ctgp-dx". |
 | M3  | A card never synced               | Files identical to the tree's are adopted silently. A different file is a conflict, settled like any other (see the next row). Nothing else is touched. |
 | M3  | Card and recipe disagree          | The manifest is the last state both agreed on. Only the recipe changed: replaced. Only the card changed: kept, and said. Both changed, or dropped by the recipe and changed on the card, or an unowned file in the way: a conflict, and `sync` stops before writing. `parm diff RECIPE CARD` lists the states by part and package, `--content` adds unified diffs of text files (`similar`, Apache-2.0). `--take recipe\|card` settles all conflicts, `--take recipe:PATH` one. A file settled for the card is not reported again until the recipe changes it. |
 | M3  | What `sync` prints                | The changes by package ("sphaira 1.1.4 → 1.1.5: 2 files replaced", with `x-version`), then it makes them without asking. `-q` prints only the totals, `-v` every file. `--dry-run` only prints. |
+| M3  | An asset without a digest         | Not asked, decided while building the lock: a release asset GitHub states no SHA-256 for, with none in the recipe, is locked with the SHA-256 of its first download, and a notice says so. Without a lock, it still needs a `sha256` in the recipe. Open to change. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
