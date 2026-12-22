@@ -10,7 +10,13 @@ use std::{
 };
 
 use apps_generator::Apps;
-use parmentier_core::{Cache, Network, Options, Quiet, Recipe, schema::json_schema_with};
+use parmentier_core::{
+    Cache, ErrorKind, Network, Options, Quiet, Recipe,
+    generator::Generator,
+    plan::{PackagePlan, PlanCx},
+    recipe::{Name, package::Source, path::FilePath, source::Newline},
+    schema::json_schema_with,
+};
 use serde_json::Value;
 use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -24,6 +30,28 @@ fn zip(files: &[&str]) -> Vec<u8> {
         writer.write_all(name.as_bytes()).unwrap();
     }
     writer.finish().unwrap().into_inner()
+}
+
+/// A Generator whose settings are not packages: `motd: TEXT` writes
+/// `/motd.txt`, with CRLF line ends.
+#[derive(Debug)]
+struct Motd;
+
+impl Generator for Motd {
+    const KEY: &'static str = "motd";
+    type Settings = String;
+
+    fn plan(text: &String, cx: &mut PlanCx<'_>) -> parmentier_core::Result<Vec<PackagePlan>> {
+        let failed = |error: String| ErrorKind::Recipe(error);
+        let name = Name::try_from("motd".to_owned()).map_err(|e| failed(e.to_string()))?;
+        let to = FilePath::try_from("/motd.txt".to_owned()).map_err(|e| failed(e.to_string()))?;
+        let source = Source::Inline {
+            inline: text.clone(),
+            newline: Newline::Crlf,
+            transform: None,
+        };
+        Ok(vec![cx.files(&name, &[(to, source)])?])
+    }
 }
 
 /// Builds `targets` (the recipe's lines after `targets:`) from a folder
@@ -49,7 +77,7 @@ fn build(targets: &str) -> Result<BTreeMap<String, String>, String> {
         fs::write(work.path().join(name), zip(files)).unwrap();
     }
     let text = format!("parmentier: 1\ntargets:\n{targets}");
-    let recipe = Recipe::parse_with::<(Apps,)>(&text).map_err(|error| error.to_string())?;
+    let recipe = Recipe::parse_with::<(Apps, Motd)>(&text).map_err(|error| error.to_string())?;
     let out = work.path().join("out");
     let cache = Cache::temporary().unwrap();
     let options = Options {
@@ -96,6 +124,7 @@ fn apps_build_through_the_whole_pipeline() {
           boot.dol: {inline: dol}
           meta.xml: {inline: <app/>}
         post: tree:write('/apps/nintendont/made.txt', 'by a hook')
+    motd: \"hello\\nthere\"
 ",
     )
     .unwrap();
@@ -106,6 +135,7 @@ fn apps_build_through_the_whole_pipeline() {
         ("apps/nintendont/made.txt", "by a hook"),
         ("apps/nintendont/meta.xml", "<app/>"),
         ("apps/project+/boot.elf", "pplus/apps/project+/boot.elf"),
+        ("motd.txt", "hello\r\nthere"),
         ("readme.txt", "hi"),
     ];
     let expected: BTreeMap<String, String> = expected
@@ -161,7 +191,7 @@ fn errors_inside_apps_keep_their_line() {
     .unwrap_err();
     assert_eq!(
         error,
-        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps"
+        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps, motd"
     );
     let error = build("  sd:\n    profile: fat32\n    packages:\n      x: {inline: a, to: /a}\n    apps:\n      x: {path: cleanrip.zip}\n").unwrap_err();
     assert!(

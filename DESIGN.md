@@ -1095,9 +1095,11 @@ core's packages are `Package<Main, NoKeys, FilePath>`. In `Packages<E>`:
 
 `PlanCx::package(entry, place, root)` plans one such package: the main
 source with `Op::Place(place)`, `files` below `root`, and the hooks. Settings
-that are not packages, such as wiiform's `bootmii`, can use any type and build
-`PackagePlan`s themselves. `PlanCx` gives the target's name and profile, and
-no I/O.
+that are not packages, such as wiiform's `bootmii`, use any type, and
+`PlanCx::files(name, files)` plans a package of files from any `files`
+source. `PlanCx` gives the target's name and profile, and no I/O.
+
+[docs/generators.md](docs/generators.md) is the guide for writing one.
 
 A target needs `packages` or a Generator's key. `packages` come first, then
 each Generator's packages in the order its key is written. Package names are

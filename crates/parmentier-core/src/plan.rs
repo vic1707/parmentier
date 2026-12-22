@@ -285,6 +285,28 @@ impl PlanCx<'_> {
         self.profile
     }
 
+    /// Plans a package of files only, for settings that are not packages,
+    /// such as a generated config file: each source is placed at its path.
+    pub fn files(&mut self, name: &Name, files: &[(FilePath, Source)]) -> Result<PackagePlan> {
+        let at = self.at.clone().package(name);
+        let mut placements = Vec::new();
+        for (to, source) in files {
+            let file_at = at.clone().file(to);
+            let placement = self.planner.file(source, to, file_at.clone())?;
+            check_paths(&placement.op, self.profile).map_err(|e| recipe(e).at(&file_at))?;
+            placements.push(placement);
+        }
+        Ok(PackagePlan {
+            name: name.clone(),
+            at,
+            placements,
+            collisions: self.collisions,
+            post: None,
+            check: None,
+            place: None,
+        })
+    }
+
     /// Plans one package of a [`Packages`](crate::recipe::Packages): `place`
     /// places its main source, and its `files` go below `root`.
     pub fn package<E>(
