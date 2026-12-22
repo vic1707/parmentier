@@ -20,3 +20,13 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "allow"
+
+# nnn is WTFPL, a permissive license. It is allowed for nnn only, not for any
+# crate: see DESIGN.md, "Licenses of dependencies".
+[[licenses.exceptions]]
+crate = "nnn"
+allow = ["WTFPL"]
+
+[[licenses.exceptions]]
+crate = "nnn-macros"
+allow = ["WTFPL"]

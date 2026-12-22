@@ -1277,6 +1277,7 @@ that fails it is either replaced or added to this document with its reason.
 | sha1, sha2, base64, hex      | MIT OR Apache-2.0                               |                                                                      |
 | thiserror, anyhow, clap, tempfile | MIT OR Apache-2.0                          |                                                                      |
 | mlua 0.12, luau0-src, and Luau itself | MIT                                    | Checked when added in M2                                             |
+| nnn 1.4, nnn-macros          | WTFPL                                           | Permissive. Allowed for these two crates only, in `deny.toml`        |
 | erased-serde, serde-value, ordered-float, bstr | MIT, or MIT OR Apache-2.0     | Brought by mlua's `serde` feature                                    |
 | jsonschema (test)            | MIT                                             |                                                                      |
 

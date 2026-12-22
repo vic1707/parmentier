@@ -1,3 +1,8 @@
+[tools]
+cargo-deny = "0.22.3"
+typos = "1.53.0"
+zizmor = "1.33.1"
+
 [tasks.build]
 description = "Build every crate"
 run = "cargo build --workspace"
@@ -17,3 +22,16 @@ run = "cargo run --quiet --bin parm -- schema > schema/parmentier.schema.json"
 [tasks.licenses]
 description = "Check the licenses of every dependency"
 run = "cargo deny check licenses"
+
+[tasks.typos]
+description = "Check spelling"
+run = "typos"
+
+[tasks.zizmor]
+description = "Audit the GitHub workflows"
+run = "zizmor ."
+
+[tasks.ci]
+description = "Run what CI runs"
+depends = ["lint", "test", "licenses", "typos", "zizmor"]
+run = "cargo fmt --all --check"

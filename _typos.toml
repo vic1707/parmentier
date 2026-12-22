@@ -1,0 +1,9 @@
+[default]
+# Base64 and hashes.
+extend-ignore-re = ["[A-Za-z0-9+/]{20,}={0,2}"]
+
+[default.extend-words]
+# The command's name.
+parm = "parm"
+# A deliberate typo: tests check that an unknown key is refused.
+colisions = "colisions"
