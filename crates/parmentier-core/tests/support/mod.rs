@@ -13,7 +13,7 @@ use std::{
     sync::Mutex,
 };
 
-use parmentier_core::{Cache, Network, Observer, Options, Recipe, Report, Transport};
+use parmentier_core::{Cache, Lock, Network, Observer, Options, Recipe, Report, Transport};
 use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -77,12 +77,12 @@ impl Workspace {
 
     /// Builds a target `t` holding `packages`, offline.
     pub fn build(&self, profile: &str, packages: &str) -> parmentier_core::Result<Report> {
-        self.build_with("", profile, packages, &Network::Offline)
+        self.build_with("", profile, packages, &Network::Offline, None)
     }
 
     /// Builds with `limits`, a top-level `limits:` line, on posix.
     pub fn build_limited(&self, limits: &str, packages: &str) -> parmentier_core::Result<Report> {
-        self.build_with(limits, "posix", packages, &Network::Offline)
+        self.build_with(limits, "posix", packages, &Network::Offline, None)
     }
 
     pub fn build_online(
@@ -90,7 +90,36 @@ impl Workspace {
         packages: &str,
         transport: &Transport,
     ) -> parmentier_core::Result<Report> {
-        self.build_with("", "posix", packages, &Network::Online(transport))
+        self.build_with("", "posix", packages, &Network::Online(transport), None)
+    }
+
+    /// Builds with a lock, online when `transport` is given.
+    pub fn build_locked(
+        &self,
+        packages: &str,
+        transport: Option<&Transport>,
+        lock: Lock<'_>,
+    ) -> parmentier_core::Result<Report> {
+        let network = match transport {
+            Some(transport) => Network::Online(transport),
+            None => Network::Offline,
+        };
+        self.build_with("", "posix", packages, &network, Some(lock))
+    }
+
+    /// The recipe of a target `t` holding `packages`.
+    pub fn recipe(&self, packages: &str) -> Recipe {
+        Recipe::parse(&Self::text("", "posix", packages)).unwrap()
+    }
+
+    fn text(limits: &str, profile: &str, packages: &str) -> String {
+        let indented: String = packages
+            .lines()
+            .map(|line| format!("      {line}\n"))
+            .collect();
+        format!(
+            "parmentier: 1\n{limits}\ntargets:\n  t:\n    profile: {profile}\n    packages:\n{indented}"
+        )
     }
 
     fn build_with(
@@ -99,15 +128,9 @@ impl Workspace {
         profile: &str,
         packages: &str,
         network: &Network<'_>,
+        lock: Option<Lock<'_>>,
     ) -> parmentier_core::Result<Report> {
-        let indented: String = packages
-            .lines()
-            .map(|line| format!("      {line}\n"))
-            .collect();
-        let text = format!(
-            "parmentier: 1\n{limits}\ntargets:\n  t:\n    profile: {profile}\n    packages:\n{indented}"
-        );
-        let recipe = Recipe::parse(&text)?;
+        let recipe = Recipe::parse(&Self::text(limits, profile, packages))?;
         let out = self.out();
         let options = Options {
             base: self.dir.path(),
@@ -118,6 +141,7 @@ impl Workspace {
                 Network::Online(transport) => Network::Online(transport),
             },
             observer: &self.notices,
+            lock,
         };
         parmentier_core::build(&recipe, &out, &options)
     }

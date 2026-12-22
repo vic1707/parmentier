@@ -86,20 +86,67 @@ impl RepoName {
     }
 }
 
-/// The release's exact tag, such as v6.5.6: letters, digits, `.`, `_`, `+`
-/// and `-`, so it goes into a URL as is. Floating tags wait for the lockfile.
+/// A release's exact tag, such as v6.5.6: letters, digits, `.`, `_`, `+`
+/// and `-`, so it goes into a URL as is.
 #[nnn(
     derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
     nnn_derive(TryFrom, Deref),
     validators(
-        predicate(with = |tag: &String| tag != "latest", error_name = Latest)
-            => "`latest` would change under the recipe: give the release's tag",
-        predicate(with = plain, error_name = NotPlain)
-            => "a release tag holds letters, digits, ., _, + and -: give one exact tag, not a range",
+        predicate(with = |tag: &String| plain(tag), error_name = NotPlain)
+            => "a release tag holds letters, digits, ., _, + and -",
     ),
-    attrs(schemars(extend("pattern" = "^[A-Za-z0-9._+-]+$", "not" = {"enum": [".", "..", "latest"]}))),
+    attrs(schemars(extend("pattern" = "^[A-Za-z0-9._+-]+$", "not" = {"enum": [".", ".."]}))),
 )]
 pub struct Tag(String);
+
+/// A version range, such as `^1.12` or `>=2, <3`: it holds an operator, so
+/// it is never mistaken for an exact tag.
+fn version_range(text: &str) -> Option<semver::VersionReq> {
+    if !text.contains(['^', '~', '<', '>', '=', '*', ',']) {
+        return None;
+    }
+    semver::VersionReq::parse(text).ok()
+}
+
+fn is_tag_request(text: &str) -> bool {
+    text == "latest" || plain(text) || version_range(text).is_some()
+}
+
+/// The release a recipe asks for: an exact tag, `latest` (the release
+/// GitHub marks as latest), or a version range such as `^1.12`. The lock
+/// records the tag `latest` or a range resolved to.
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom, Deref),
+    validators(
+        predicate(with = |text: &String| is_tag_request(text), error_name = NotATag)
+            => "a release tag is an exact tag (letters, digits, ., _, + and -), `latest`, or a version range such as ^1.12",
+    ),
+    attrs(schemars(extend(
+        "pattern" = "^(latest|[A-Za-z0-9._+-]+|[A-Za-z0-9.^~<>=*+-]+( *, *[A-Za-z0-9.^~<>=*+-]+)*)$"
+    ))),
+)]
+pub struct TagRequest(String);
+
+/// What a [`TagRequest`] asks for.
+pub enum Release {
+    Exact(Tag),
+    Latest,
+    Range(semver::VersionReq),
+}
+
+impl TagRequest {
+    pub fn release(&self) -> Release {
+        if self.as_str() == "latest" {
+            return Release::Latest;
+        }
+        if let Some(range) = version_range(self) {
+            return Release::Range(range);
+        }
+        // Checked when read: not `latest` nor a range, so plain.
+        Tag::try_from(self.as_str().to_owned()).map_or(Release::Latest, Release::Exact)
+    }
+}
 
 fn is_asset_pattern(text: &str) -> bool {
     if !text.contains(['*', '?', '[', '{']) {
@@ -313,8 +360,9 @@ pub struct DriveId(String);
 pub struct GithubAsset {
     /// Repository as owner/name, such as Atmosphere-NX/Atmosphere.
     pub repo: RepoName,
-    /// The release's exact tag, such as 1.12.3.
-    pub tag: Tag,
+    /// The release's exact tag, such as 1.12.3, or `latest`, or a version
+    /// range such as ^1.12, which the lock pins.
+    pub tag: TagRequest,
     /// The asset's name, or a glob matching exactly one asset, such as
     /// "atmosphere-*+hbmenu-3.6.1.zip".
     pub asset: AssetPattern,
@@ -397,10 +445,30 @@ mod tests {
     }
 
     #[test]
-    fn floating_tags_are_refused() {
-        assert!(Tag::try_from("latest".to_owned()).is_err());
-        assert!(Tag::try_from("^1.12".to_owned()).is_err());
-        assert!(Tag::try_from("v6.5.6".to_owned()).is_ok());
+    fn a_tag_is_exact_latest_or_a_range() {
+        let request = |text: &str| TagRequest::try_from(text.to_owned());
+        assert!(
+            matches!(request("v6.5.6").unwrap().release(), Release::Exact(tag) if tag.as_str() == "v6.5.6")
+        );
+        assert!(matches!(
+            request("1.12").unwrap().release(),
+            Release::Exact(_)
+        ));
+        assert!(matches!(
+            request("latest").unwrap().release(),
+            Release::Latest
+        ));
+        assert!(matches!(
+            request("^1.12").unwrap().release(),
+            Release::Range(_)
+        ));
+        assert!(matches!(
+            request(">=2, <3").unwrap().release(),
+            Release::Range(_)
+        ));
+        for bad in ["v1 beta", "^x", "a/b", ""] {
+            assert!(request(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

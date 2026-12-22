@@ -161,6 +161,7 @@ fn build(targets: &str) -> Result<BTreeMap<String, String>, String> {
         cache: &cache,
         network: Network::Offline,
         observer: &Quiet,
+        lock: None,
     };
     parmentier_core::build(&recipe, &out, &options).map_err(|error| error.to_string())?;
     Ok(files(&out, &out))

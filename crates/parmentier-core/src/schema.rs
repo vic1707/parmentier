@@ -60,6 +60,9 @@ mod tests {
             "a: {inline: 'x', newline: crlf, to: /a.ini}".to_owned(),
             "a: {github: {repo: o/r, tag: v1.0, asset: 'r-*.zip'}, unpack: /, collisions: error}"
                 .to_owned(),
+            "a: {github: {repo: o/r, tag: latest, asset: a.zip}, unpack: /}".to_owned(),
+            "a: {github: {repo: o/r, tag: '>=2, <3', asset: a.zip}, unpack: /}".to_owned(),
+            "a: {github: {repo: o/r, tag: ^1.12, asset: a.zip}, unpack: /}".to_owned(),
             format!(
                 "a: {{github_file: {{repo: o/r, commit: {COMMIT}, path: a/b.ini, branch: main}}, to: /b.ini}}"
             ),
@@ -128,8 +131,8 @@ mod tests {
             ),
             ("empty package", "a: {collisions: error}".to_owned()),
             (
-                "latest tag",
-                "a: {github: {repo: o/r, tag: latest, asset: a.zip}, unpack: /}".to_owned(),
+                "tag with a space",
+                "a: {github: {repo: o/r, tag: v1 beta, asset: a.zip}, unpack: /}".to_owned(),
             ),
             (
                 "bad repo",

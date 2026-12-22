@@ -137,6 +137,9 @@ pub enum ErrorKind {
     Offline(String),
     #[error("{0}")]
     Cache(String),
+    /// The lockfile cannot be read, or lacks what `--locked` needs.
+    #[error("{0}")]
+    Lock(String),
     #[error("{0}")]
     Publish(String),
 }

@@ -14,7 +14,10 @@ use crate::{
     archive::FILE_MODE,
     cache::Cache,
     hash::Sha256,
-    recipe::source::{Branch, Commit, GithubAsset, GithubFile, GithubTree, HttpsUrl, RepoName},
+    recipe::source::{
+        Branch, Commit, GithubAsset, GithubFile, GithubTree, HttpsUrl, Release as Asked, RepoName,
+        Tag,
+    },
 };
 
 /// Largest release metadata read.
@@ -23,9 +26,15 @@ const RELEASE_BYTES: u64 = 4 << 20;
 const TREE_BYTES: u64 = 8 << 20;
 /// Largest comparison read: one commit is asked for, but changed files are listed too.
 const COMPARISON_BYTES: u64 = 16 << 20;
+/// Releases listed per request, GitHub's most.
+const RELEASES_PER_PAGE: usize = 100;
+/// Pages of releases read to resolve a range: the newest 1000 releases.
+const RELEASE_PAGES: usize = 10;
 
 /// A release asset: where it downloads from, and the SHA-256 GitHub states.
 pub(crate) struct Release {
+    /// The tag the recipe's request resolved to.
+    pub tag: Tag,
     pub name: String,
     pub url: HttpsUrl,
     /// GitHub records digests for assets uploaded since June 2025.
@@ -43,6 +52,88 @@ struct AssetMetadata {
     digest: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ReleaseTag {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+/// The version a tag names: v1.2.3, 1.2.3, and 1.2 or v1 read as 1.2.0 and 1.0.0.
+fn tag_version(tag: &str) -> Option<semver::Version> {
+    let text = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
+    semver::Version::parse(text)
+        .or_else(|_| semver::Version::parse(&format!("{text}.0")))
+        .or_else(|_| semver::Version::parse(&format!("{text}.0.0")))
+        .ok()
+}
+
+/// The tag the recipe's request names: itself, the release GitHub marks as
+/// latest, or the highest version in the range. A range skips the releases
+/// GitHub marks as prereleases, unless it names a prerelease itself.
+fn resolve_tag(http: &Http, asset: &GithubAsset) -> Result<Tag, Failure> {
+    let repo = &asset.repo;
+    let range = match asset.tag.release() {
+        Asked::Exact(tag) => return Ok(tag),
+        Asked::Latest => {
+            let url = http
+                .transport()
+                .github_api
+                .join(&format!("repos/{repo}/releases/latest"))?;
+            let metadata = http
+                .fetch(&url, RELEASE_BYTES)
+                .map_err(|error| format!("cannot find the latest {repo} release: {error}"))?;
+            let latest: ReleaseTag = serde_json::from_slice(&metadata).map_err(|error| {
+                format!("GitHub sent invalid metadata for the latest {repo} release: {error}")
+            })?;
+            return Tag::try_from(latest.tag_name.clone()).map_err(|_| {
+                format!(
+                    "the latest {repo} release's tag {} cannot go into a URL",
+                    latest.tag_name
+                )
+            });
+        }
+        Asked::Range(range) => range,
+    };
+    let prereleases = range
+        .comparators
+        .iter()
+        .any(|comparator| !comparator.pre.is_empty());
+    let mut best: Option<(semver::Version, String)> = None;
+    for page in 1..=RELEASE_PAGES {
+        let url = http.transport().github_api.join(&format!(
+            "repos/{repo}/releases?per_page={RELEASES_PER_PAGE}&page={page}"
+        ))?;
+        let listing = http
+            .fetch(&url, RELEASE_BYTES)
+            .map_err(|error| format!("cannot list the {repo} releases: {error}"))?;
+        let releases: Vec<ReleaseTag> = serde_json::from_slice(&listing).map_err(|error| {
+            format!("GitHub sent an invalid list of the {repo} releases: {error}")
+        })?;
+        for release in &releases {
+            if release.draft || (release.prerelease && !prereleases) {
+                continue;
+            }
+            let Some(version) = tag_version(&release.tag_name) else {
+                continue;
+            };
+            if range.matches(&version) && best.as_ref().is_none_or(|(found, _)| version > *found) {
+                best = Some((version, release.tag_name.clone()));
+            }
+        }
+        if releases.len() < RELEASES_PER_PAGE {
+            break;
+        }
+    }
+    let Some((_, tag)) = best else {
+        return Err(format!("no {repo} release matches {range}"));
+    };
+    Tag::try_from(tag.clone())
+        .map_err(|_| format!("the {repo} release's tag {tag} cannot go into a URL"))
+}
+
 /// `text` for a URL path: `/` kept, and every byte but letters, digits, `-`,
 /// `.`, `_` and `~` percent-encoded.
 fn url_path(text: &str) -> String {
@@ -58,7 +149,8 @@ fn url_path(text: &str) -> String {
 
 /// Finds the one asset of the release that the recipe's name or glob matches.
 pub(crate) fn find_asset(http: &Http, asset: &GithubAsset) -> Result<Release, Failure> {
-    let (repo, tag) = (&asset.repo, &asset.tag);
+    let repo = &asset.repo;
+    let tag = &resolve_tag(http, asset)?;
     let transport = http.transport();
     let url = transport
         .github_api
@@ -104,6 +196,7 @@ pub(crate) fn find_asset(http: &Http, asset: &GithubAsset) -> Result<Release, Fa
         .and_then(|digest| digest.strip_prefix("sha256:"))
         .and_then(|hex| hex.parse().ok());
     Ok(Release {
+        tag: tag.clone(),
         name: found.name.clone(),
         url: transport.github_download.join(&format!(
             "{repo}/releases/download/{tag}/{}",
@@ -114,15 +207,52 @@ pub(crate) fn find_asset(http: &Http, asset: &GithubAsset) -> Result<Release, Fa
 }
 
 /// A file as the commit records it: its git object hash (SHA-1) and size.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GitBlob {
     sha1: [u8; 20],
     size: u64,
 }
 
 impl GitBlob {
+    pub(crate) fn new(sha1: [u8; 20], size: u64) -> Self {
+        Self { sha1, size }
+    }
+
     pub(crate) fn size(self) -> u64 {
         self.size
+    }
+
+    pub(crate) fn sha1(self) -> [u8; 20] {
+        self.sha1
+    }
+
+    /// The blob git would record for the file at `path`.
+    pub(crate) fn of_file(path: &std::path::Path) -> io::Result<Self> {
+        let size = std::fs::metadata(path)?.len();
+        let mut digest = Sha1::new();
+        digest.update(format!("blob {size}\0").as_bytes());
+        io::copy(
+            &mut std::fs::File::open(path)?,
+            &mut DigestWriter(&mut digest),
+        )?;
+        Ok(Self {
+            sha1: digest.finalize().into(),
+            size,
+        })
+    }
+}
+
+/// Feeds what is written to a digest.
+struct DigestWriter<'a>(&'a mut Sha1);
+
+impl Write for DigestWriter<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0.update(buffer);
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -417,6 +547,20 @@ mod tests {
         let mut check = BlobCheck::new(Vec::new(), GitBlob { sha1, size: 5 });
         check.write_all(b"hellO").unwrap();
         assert!(check.finish().is_err());
+    }
+
+    #[test]
+    fn tags_name_versions_with_or_without_a_v() {
+        let version = |tag| tag_version(tag).map(|version| version.to_string());
+        assert_eq!(version("v1.12.3").as_deref(), Some("1.12.3"));
+        assert_eq!(version("1.12").as_deref(), Some("1.12.0"));
+        assert_eq!(version("V2").as_deref(), Some("2.0.0"));
+        assert_eq!(version("v2.2-unofficial.7").as_deref(), None);
+        assert_eq!(
+            version("2.2.0-unofficial.7").as_deref(),
+            Some("2.2.0-unofficial.7")
+        );
+        assert_eq!(version("nightly"), None);
     }
 
     #[test]

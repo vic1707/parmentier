@@ -4,11 +4,12 @@
 
 mod support;
 
-use parmentier_core::{Sha256, Transport};
+use parmentier_core::{Lock, LockFile, Locked, Network, Options, Refresh, Sha256, Transport};
 use sha1::{Digest, Sha1};
 use support::{
     Workspace, files,
     server::{Reply, Server},
+    snapshot,
 };
 
 fn sha256(bytes: &[u8]) -> String {
@@ -574,4 +575,311 @@ fn a_tree_is_not_one_file() {
         error.contains("has not been checked against its commit"),
         "{error}"
     );
+}
+
+// ---- the lock ----
+
+fn unlocked() -> Locked {
+    Locked::default()
+}
+
+fn growing(locked: &Locked) -> Lock<'_> {
+    Lock {
+        locked,
+        frozen: false,
+    }
+}
+
+fn frozen(locked: &Locked) -> Lock<'_> {
+    Lock {
+        locked,
+        frozen: true,
+    }
+}
+
+/// The lock as its file reads, to look inside it.
+fn toml(locked: &Locked) -> String {
+    let mut file = LockFile::default();
+    file.set("recipe.yml", locked.clone());
+    file.to_toml()
+}
+
+fn api_requests(server: &Server) -> usize {
+    server
+        .requests()
+        .iter()
+        .filter(|request| request.path.starts_with("/api/"))
+        .count()
+}
+
+#[test]
+fn a_locked_release_downloads_without_asking_github() {
+    let server = Server::start();
+    release(&server, &[("r-1.0.bin", Some(b"asset"))]);
+    server.route(
+        "/dl/o/r/releases/download/v1/r-1.0.bin",
+        Reply::Ok(b"asset".to_vec()),
+    );
+    let package = "a: {github: {repo: o/r, tag: v1, asset: 'r-*.bin'}, to: /r.bin}";
+    let none = unlocked();
+    let report = Workspace::new()
+        .build_locked(package, Some(&server.transport()), growing(&none))
+        .unwrap();
+    let text = toml(&report.lock);
+    assert!(text.contains("resolved_asset = \"r-1.0.bin\""), "{text}");
+    assert!(text.contains(&sha256(b"asset")), "{text}");
+    let asked = api_requests(&server);
+    let work = Workspace::new();
+    work.build_locked(package, Some(&server.transport()), frozen(&report.lock))
+        .unwrap();
+    assert_eq!(files(&work.out())["r.bin"], b"asset");
+    assert_eq!(api_requests(&server), asked, "the lock answers for GitHub");
+    let error = Workspace::new()
+        .build_locked(package, Some(&server.transport()), frozen(&none))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("is not in the lock: run parm lock"),
+        "{error}"
+    );
+}
+
+#[test]
+fn latest_and_ranges_resolve_to_one_release() {
+    let server = Server::start();
+    let tags = ["v3.0.0-beta.1", "v2.1.0", "v2.0.5", "v1.9.0", "v2.2.0"];
+    let listing = serde_json::json!([
+        {"tag_name": "v3.0.0-beta.1", "prerelease": true},
+        {"tag_name": "v2.1.0"},
+        {"tag_name": "nightly"},
+        {"tag_name": "v2.0.5"},
+        {"tag_name": "v1.9.0"},
+        {"tag_name": "v2.2.0", "draft": true},
+    ]);
+    server.route(
+        "/api/repos/o/r/releases?per_page=100&page=1",
+        Reply::Ok(serde_json::to_vec(&listing).unwrap()),
+    );
+    server.route(
+        "/api/repos/o/r/releases/latest",
+        Reply::Ok(br#"{"tag_name": "v2.1.0"}"#.to_vec()),
+    );
+    for tag in tags {
+        let contents = format!("r-{tag}").into_bytes();
+        server.route(
+            &format!("/api/repos/o/r/releases/tags/{tag}"),
+            Reply::Ok(
+                serde_json::to_vec(&serde_json::json!({
+                    "assets": [{"name": "r.bin", "digest": format!("sha256:{}", sha256(&contents))}],
+                }))
+                .unwrap(),
+            ),
+        );
+        server.route(
+            &format!("/dl/o/r/releases/download/{tag}/r.bin"),
+            Reply::Ok(contents),
+        );
+    }
+    for (asked, built) in [
+        ("latest", "r-v2.1.0"),
+        ("^2.0", "r-v2.1.0"),
+        ("'<2'", "r-v1.9.0"),
+        ("'>=2.0.0, <2.1.0'", "r-v2.0.5"),
+        ("'>=3.0.0-beta.0'", "r-v3.0.0-beta.1"),
+    ] {
+        let work = Workspace::new();
+        work.build_online(
+            &format!("a: {{github: {{repo: o/r, tag: {asked}, asset: r.bin}}, to: /r.bin}}"),
+            &server.transport(),
+        )
+        .unwrap();
+        assert_eq!(files(&work.out())["r.bin"], built.as_bytes(), "{asked}");
+    }
+    let error = online(
+        &Workspace::new(),
+        "a: {github: {repo: o/r, tag: ^9, asset: r.bin}, to: /r.bin}",
+        &server.transport(),
+    );
+    assert!(error.contains("no o/r release matches ^9"), "{error}");
+}
+
+#[test]
+fn the_lock_pins_an_asset_github_states_no_digest_for() {
+    let server = Server::start();
+    release(&server, &[("r.bin", None)]);
+    server.route(
+        "/dl/o/r/releases/download/v1/r.bin",
+        Reply::Ok(b"asset".to_vec()),
+    );
+    let package = "a: {github: {repo: o/r, tag: v1, asset: r.bin}, to: /r.bin}";
+    let none = unlocked();
+    let work = Workspace::new();
+    let report = work
+        .build_locked(package, Some(&server.transport()), growing(&none))
+        .unwrap();
+    assert!(toml(&report.lock).contains(&sha256(b"asset")));
+    let notices = work.notices.0.lock().unwrap().clone();
+    assert!(
+        notices
+            .iter()
+            .any(|notice| notice.contains("GitHub states no SHA-256 for r.bin")),
+        "{notices:?}"
+    );
+    server.route(
+        "/dl/o/r/releases/download/v1/r.bin",
+        Reply::Ok(b"changed".to_vec()),
+    );
+    let error = Workspace::new()
+        .build_locked(package, Some(&server.transport()), frozen(&report.lock))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("does not match its SHA-256"), "{error}");
+}
+
+#[test]
+fn a_lock_that_pins_another_sha256_than_the_recipe_is_stale() {
+    let server = Server::start();
+    release(&server, &[("r.bin", Some(b"asset"))]);
+    server.route(
+        "/dl/o/r/releases/download/v1/r.bin",
+        Reply::Ok(b"asset".to_vec()),
+    );
+    let none = unlocked();
+    let report = Workspace::new()
+        .build_locked(
+            "a: {github: {repo: o/r, tag: v1, asset: r.bin}, to: /r.bin}",
+            Some(&server.transport()),
+            growing(&none),
+        )
+        .unwrap();
+    let error = Workspace::new()
+        .build_locked(
+            &format!(
+                "a: {{github: {{repo: o/r, tag: v1, asset: r.bin}}, sha256: {}, to: /r.bin}}",
+                sha256(b"other")
+            ),
+            Some(&server.transport()),
+            frozen(&report.lock),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has another SHA-256 in the lock"), "{error}");
+}
+
+#[test]
+fn a_locked_commit_file_downloads_without_asking_github() {
+    let server = Server::start();
+    repository(&server, b"[a]\n", "behind");
+    server.route(
+        &format!("/raw/o/r/{COMMIT}/dir/a%20b.ini"),
+        Reply::Ok(b"[a]\n".to_vec()),
+    );
+    let package = github_file("dir/a b.ini");
+    let none = unlocked();
+    let report = Workspace::new()
+        .build_locked(&package, Some(&server.transport()), growing(&none))
+        .unwrap();
+    assert!(toml(&report.lock).contains(&git_sha1(b"[a]\n")));
+    let asked = api_requests(&server);
+    let work = Workspace::new();
+    work.build_locked(&package, Some(&server.transport()), frozen(&report.lock))
+        .unwrap();
+    assert_eq!(files(&work.out())["a.ini"], b"[a]\n");
+    assert_eq!(api_requests(&server), asked, "the lock answers for GitHub");
+    // A checked file the cache already holds gets an entry too.
+    let report_again = work_with_cached_file(&server, &package);
+    assert_eq!(report_again, report.lock);
+}
+
+/// Builds `package` twice in one workspace, without then with a lock to
+/// fill, and gives the lock's entries.
+fn work_with_cached_file(server: &Server, package: &str) -> Locked {
+    let work = Workspace::new();
+    work.build_online(package, &server.transport()).unwrap();
+    std::fs::remove_dir_all(work.out()).unwrap();
+    let none = unlocked();
+    work.build_locked(package, None, growing(&none))
+        .unwrap()
+        .lock
+}
+
+#[test]
+fn a_locked_tree_downloads_without_asking_github() {
+    let server = Server::start();
+    warehouse(&server);
+    let package = github_tree("p/B/*", "unpack: /");
+    let none = unlocked();
+    let report = Workspace::new()
+        .build_locked(&package, Some(&server.transport()), growing(&none))
+        .unwrap();
+    let text = toml(&report.lock);
+    assert!(text.contains("path = \"p/B/run.sh\""), "{text}");
+    assert!(text.contains("executable = true"), "{text}");
+    let asked = api_requests(&server);
+    let work = Workspace::new();
+    work.build_locked(&package, Some(&server.transport()), frozen(&report.lock))
+        .unwrap();
+    let placed = snapshot(&work.out());
+    assert_eq!(placed["p/B/run.sh"].1, 0o755);
+    assert_eq!(api_requests(&server), asked, "the lock answers for GitHub");
+    // Checked earlier, offline: the entry comes from the cache.
+    let work = Workspace::new();
+    work.build_online(&package, &server.transport()).unwrap();
+    std::fs::remove_dir_all(work.out()).unwrap();
+    let cached = work.build_locked(&package, None, growing(&none)).unwrap();
+    assert_eq!(cached.lock, report.lock);
+}
+
+#[test]
+fn locking_keeps_what_it_can_and_drops_what_the_recipe_left() {
+    let server = Server::start();
+    release(&server, &[("r.bin", Some(b"asset"))]);
+    server.route(
+        "/dl/o/r/releases/download/v1/r.bin",
+        Reply::Ok(b"asset".to_vec()),
+    );
+    repository(&server, b"[a]\n", "behind");
+    server.route(
+        &format!("/raw/o/r/{COMMIT}/dir/a%20b.ini"),
+        Reply::Ok(b"[a]\n".to_vec()),
+    );
+    let both = format!(
+        "a: {{github: {{repo: o/r, tag: v1, asset: r.bin}}, to: /r.bin}}\n{}",
+        github_file("dir/a b.ini").replacen("a:", "b:", 1)
+    );
+    let work = Workspace::new();
+    let transport = server.transport();
+    let lock = |packages: &str, locked: &Locked, refresh: &Refresh<'_>| {
+        let options = Options {
+            base: work.dir.path(),
+            target: None,
+            cache: &work.cache,
+            network: Network::Online(&transport),
+            observer: &work.notices,
+            lock: Some(growing(locked)),
+        };
+        parmentier_core::lock(&work.recipe(packages), &options, refresh)
+    };
+    let none = unlocked();
+    let full = lock(&both, &none, &Refresh::Missing).unwrap();
+    assert_eq!(none.changes(&full).len(), 2, "{:?}", none.changes(&full));
+    let asked = server.requests().len();
+    assert_eq!(lock(&both, &full, &Refresh::Missing).unwrap(), full);
+    assert_eq!(server.requests().len(), asked, "nothing to resolve");
+    let again = lock(&both, &full, &Refresh::Packages(&["a".to_owned()])).unwrap();
+    assert_eq!(again, full);
+    assert!(server.requests().len() > asked, "a is resolved again");
+    let only_a = lock(
+        "a: {github: {repo: o/r, tag: v1, asset: r.bin}, to: /r.bin}",
+        &full,
+        &Refresh::Missing,
+    )
+    .unwrap();
+    let changes = full.changes(&only_a);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0].ends_with(": removed"), "{changes:?}");
+    let error = lock(&both, &full, &Refresh::Packages(&["nope".to_owned()]))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("the recipe has no package nope"), "{error}");
 }

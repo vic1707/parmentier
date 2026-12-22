@@ -12,6 +12,7 @@ pub mod fetch;
 pub mod generator;
 pub mod hash;
 mod hooks;
+pub mod lock;
 mod materialize;
 mod place;
 pub mod plan;
@@ -36,11 +37,12 @@ pub use self::{
     cache::Cache,
     error::{Error, ErrorKind, Location, Result},
     fetch::{
-        Network,
+        Lock, Network,
         http::{BaseUrl, Roots, Transport},
         progress::{Download, readable_size},
     },
     hash::Sha256,
+    lock::{LOCK_FILE, LockFile, Locked},
     plan::Plan,
     recipe::Recipe,
 };
@@ -74,6 +76,8 @@ pub struct Options<'a> {
     pub cache: &'a Cache,
     pub network: Network<'a>,
     pub observer: &'a dyn Observer,
+    /// The recipe's lock, when it has one.
+    pub lock: Option<Lock<'a>>,
 }
 
 /// What a build made.
@@ -82,6 +86,19 @@ pub struct Report {
     /// The SHA-256 of everything the output depends on.
     pub identity: Sha256,
     pub targets: Vec<Name>,
+    /// The lock's entries for the GitHub sources built: those the lock had,
+    /// and those resolved.
+    pub lock: Locked,
+}
+
+/// What [`lock`] resolves again.
+pub enum Refresh<'a> {
+    /// Only what the lock lacks.
+    Missing,
+    /// Every GitHub source.
+    All,
+    /// The GitHub sources of the packages named, in any target.
+    Packages(&'a [String]),
 }
 
 /// Checks a recipe without fetching anything: parse and plan.
@@ -93,7 +110,13 @@ pub fn check<G>(recipe: &Recipe<G>, base: &Path, target: Option<&str>) -> Result
 pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Result<Report> {
     publish::check_output(output)?;
     let plan = plan::plan(recipe, options.base, options.target)?;
-    let blobs = fetch::fetch(&plan, options.cache, &options.network, options.observer)?;
+    let (blobs, locked) = fetch::fetch(
+        &plan,
+        options.cache,
+        &options.network,
+        options.observer,
+        options.lock,
+    )?;
     let identity = identity(&plan, &blobs);
     let mut readers = Readers::default();
     let mut archives = place::Archives::new(options.cache, &plan.limits, &blobs);
@@ -154,7 +177,60 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
     Ok(Report {
         identity,
         targets: trees.into_iter().map(|(name, _)| name).collect(),
+        lock: locked,
     })
+}
+
+/// Resolves the GitHub sources of every target of the recipe, fetching
+/// them into the cache, and gives the recipe's whole lock. `options.lock`
+/// is the lock so far, kept but for what `refresh` names; `options.target`
+/// is ignored.
+pub fn lock<G>(recipe: &Recipe<G>, options: &Options<'_>, refresh: &Refresh<'_>) -> Result<Locked> {
+    let plan = plan::plan(recipe, options.base, None)?;
+    let mut kept = options
+        .lock
+        .map(|lock| lock.locked.clone())
+        .unwrap_or_default();
+    match refresh {
+        Refresh::Missing => {}
+        Refresh::All => kept = Locked::default(),
+        Refresh::Packages(names) => {
+            let mut jobs = Vec::new();
+            for name in *names {
+                let packages: Vec<_> = plan
+                    .targets
+                    .iter()
+                    .flat_map(|target| &target.packages)
+                    .filter(|package| package.name.as_str() == name)
+                    .collect();
+                if packages.is_empty() {
+                    return Err(ErrorKind::Lock(format!("the recipe has no package {name}")).into());
+                }
+                for package in packages {
+                    jobs.extend(package.placements.iter().map(|placement| &placement.job));
+                    jobs.extend(
+                        package
+                            .derived
+                            .iter()
+                            .flat_map(|derived| derived.inputs.iter().map(|input| &input.job)),
+                    );
+                }
+            }
+            kept.forget(jobs);
+        }
+    }
+    let lock = Lock {
+        locked: &kept,
+        frozen: false,
+    };
+    let (_, locked) = fetch::fetch(
+        &plan,
+        options.cache,
+        &options.network,
+        options.observer,
+        Some(lock),
+    )?;
+    Ok(locked)
 }
 
 /// The SHA-256 of a canonical form of the plan, once every source's hash is known.
