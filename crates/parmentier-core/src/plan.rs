@@ -4,7 +4,9 @@
 use std::{
     collections::BTreeMap,
     fmt,
+    io::Read as _,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use crate::{
@@ -13,6 +15,7 @@ use crate::{
     profile::Profile,
     recipe::{
         Collisions, Limits, Name, Recipe,
+        hook::Hook,
         op::{Extract, Folder},
         package::{self, Main, Package, Source},
         path::{DirPath, FilePath, TreePath},
@@ -83,6 +86,32 @@ pub struct PackagePlan {
     pub placements: Vec<Placement>,
     /// The package's policy, or the target's.
     pub collisions: Collisions,
+    /// Run once every package is placed.
+    pub post: Option<HookPlan>,
+    /// Run last, read-only.
+    pub check: Option<HookPlan>,
+}
+
+/// Where a hook runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::Display)]
+pub enum Point {
+    #[display("transform")]
+    Transform,
+    #[display("post")]
+    Post,
+    #[display("check")]
+    Check,
+}
+
+/// A hook, its script read.
+#[derive(Clone, Debug)]
+pub struct HookPlan {
+    pub point: Point,
+    /// The script's name in its errors: the hook point, or the file's path.
+    pub name: String,
+    pub script: Arc<str>,
+    /// The script's SHA-256, part of the build identity.
+    pub identity: Sha256,
 }
 
 /// One source placed in the tree.
@@ -93,6 +122,8 @@ pub struct Placement {
     /// The one file of the archive to take.
     pub member: Option<ArchivePath>,
     pub op: Op,
+    /// Run on the bytes, or on the archive's listing, before placing.
+    pub transform: Option<HookPlan>,
 }
 
 #[derive(Clone, Debug)]
@@ -207,16 +238,6 @@ impl Planner<'_> {
         at: &Location,
     ) -> Result<PackagePlan> {
         let files = package.files.iter().flat_map(|files| files.iter());
-        let has_transform = package.main.0.as_ref().and_then(Main::transform).is_some()
-            || files
-                .clone()
-                .any(|entry| entry.value.0.transform().is_some());
-        if package.post.is_some() || package.check.is_some() || has_transform {
-            return Err(recipe(
-                "hooks arrive in M2: this parmentier cannot run `post`, `check` or `transform` yet",
-            )
-            .at(at));
-        }
         let mut placements = Vec::new();
         if let Some(main) = &package.main.0 {
             placements.push(self.main(main, at.clone())?);
@@ -233,7 +254,31 @@ impl Planner<'_> {
             at: at.clone(),
             placements,
             collisions: package.collisions.unwrap_or(collisions),
+            post: self.hook(package.post.as_ref(), Point::Post, at)?,
+            check: self.hook(package.check.as_ref(), Point::Check, at)?,
         })
+    }
+
+    /// Reads a hook's script: its text, or its file.
+    fn hook(&self, hook: Option<&Hook>, point: Point, at: &Location) -> Result<Option<HookPlan>> {
+        let (name, script) = match hook {
+            None => return Ok(None),
+            Some(Hook::Text(script)) => (point.to_string(), script.to_string()),
+            Some(Hook::File(file)) => {
+                let path = self.base.join(file.path.as_path());
+                let mut script = String::new();
+                sys::open_regular(&path)
+                    .and_then(|(mut file, _)| file.read_to_string(&mut script))
+                    .map_err(|error| crate::error::read(&path, error).at(at))?;
+                (file.path.as_path().display().to_string(), script)
+            }
+        };
+        Ok(Some(HookPlan {
+            point,
+            name,
+            identity: Sha256::of(script.as_bytes()),
+            script: script.into(),
+        }))
     }
 
     /// The main source, placed as its placement says.
@@ -261,6 +306,7 @@ impl Planner<'_> {
                     job: self.add(JobKey::Bytes(newline.apply(inline)), &at),
                     member: None,
                     op: Op::To(to.clone()),
+                    transform: self.hook(main.transform(), Point::Transform, &at)?,
                     at,
                 });
             }
@@ -297,6 +343,7 @@ impl Planner<'_> {
             job: self.add(job, &at),
             member,
             op,
+            transform: self.hook(main.transform(), Point::Transform, &at)?,
             at,
         })
     }
@@ -342,6 +389,7 @@ impl Planner<'_> {
             job: self.add(job, &at),
             member: member.clone(),
             op: Op::To(to.clone()),
+            transform: self.hook(source.transform(), Point::Transform, &at)?,
             at,
         })
     }
@@ -399,11 +447,18 @@ mod tests {
     }
 
     #[test]
-    fn refuses_hooks_until_m2() {
-        let recipe = recipe("a: {inline: hi, to: /a, post: 'x'}");
-        let error = plan(&recipe, Path::new("."), None).unwrap_err().to_string();
-        assert!(error.contains("hooks arrive in M2"), "{error}");
+    fn reads_hook_scripts() {
+        let missing = recipe("a: {inline: hi, to: /a, post: 'x()', transform: {path: t.luau}}");
+        let error = plan(&missing, Path::new("/nonexistent"), None)
+            .unwrap_err()
+            .to_string();
         assert!(error.starts_with("sd › a"), "{error}");
+        assert!(error.contains("cannot read /nonexistent/t.luau"), "{error}");
+        let text = recipe("a: {inline: hi, to: /a, post: 'x()'}");
+        let plan = plan(&text, Path::new("."), None).unwrap();
+        let post = plan.targets[0].packages[0].post.as_ref().unwrap();
+        assert_eq!((post.name.as_str(), &*post.script), ("post", "x()"));
+        assert_eq!(post.identity, Sha256::of(b"x()"));
     }
 
     #[test]

@@ -84,6 +84,21 @@ pub fn check(recipe: &Recipe, base: &Path, target: Option<&str>) -> Result<Plan>
 pub fn build(recipe: &Recipe, output: &Path, options: &Options<'_>) -> Result<Report> {
     publish::check_output(output)?;
     let plan = plan::plan(recipe, options.base, options.target)?;
+    let hooked = plan
+        .targets
+        .iter()
+        .flat_map(|target| &target.packages)
+        .any(|package| {
+            package.post.is_some()
+                || package.check.is_some()
+                || package
+                    .placements
+                    .iter()
+                    .any(|placement| placement.transform.is_some())
+        });
+    if hooked {
+        return Err(error::recipe("this parmentier cannot run hooks yet"));
+    }
     let blobs = fetch::fetch(&plan, options.cache, &options.network, options.observer)?;
     let identity = identity(&plan, &blobs);
     let mut readers = Readers::default();
@@ -121,6 +136,7 @@ pub fn build(recipe: &Recipe, output: &Path, options: &Options<'_>) -> Result<Re
 
 /// The SHA-256 of a canonical form of the plan, once every source's hash is known.
 fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
+    let hook = |hook: Option<&plan::HookPlan>| hook.map(|hook| hook.identity.hex());
     let sha256 = |job: &JobKey| match blobs.get(job) {
         Some(Blob::File { sha256, .. }) => sha256.hex(),
         _ => String::new(),
@@ -141,6 +157,7 @@ fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
                                 "sha256": sha256(&placement.job),
                                 "member": placement.member.as_ref().map(ToString::to_string),
                                 "op": placement.op.describe(),
+                                "transform": hook(placement.transform.as_ref()),
                             })
                         })
                         .collect();
@@ -148,6 +165,8 @@ fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
                         "name": package.name.as_str(),
                         "collisions": package.collisions,
                         "placements": placements,
+                        "post": hook(package.post.as_ref()),
+                        "check": hook(package.check.as_ref()),
                     })
                 })
                 .collect();
