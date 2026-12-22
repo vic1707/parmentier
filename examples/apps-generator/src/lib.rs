@@ -36,8 +36,10 @@ use serde_json::json;
 #[derive(Clone, Copy, Debug)]
 pub struct Apps;
 
-/// An app's keys, besides a package's.
+/// An app's keys, besides a package's. The schema names an app's package
+/// after this type: `App`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[schemars(rename = "App")]
 pub struct AppKeys {
     /// The archive's folder that becomes the app's folder, for an archive
     /// holding several apps. Without it, the archive must hold exactly one

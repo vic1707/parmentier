@@ -184,7 +184,12 @@ fn recipe(apps: &str) -> String {
 fn the_schema_holds_apps() {
     let (schema, validator) = validator();
     let target = &schema["$defs"]["Target"];
-    assert!(target["properties"]["apps"].is_object(), "{target:#}");
+    assert_eq!(
+        target["properties"]["apps"]["additionalProperties"],
+        serde_json::json!({"$ref": "#/$defs/App"}),
+        "{target:#}"
+    );
+    assert!(schema["$defs"]["App"]["properties"]["folder"].is_object());
     assert_eq!(
         target["anyOf"],
         serde_json::json!([{"required": ["packages"]}, {"required": ["apps"]}])

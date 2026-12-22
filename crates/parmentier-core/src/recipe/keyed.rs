@@ -78,8 +78,10 @@ impl<'de> Deserializer<'de> for &mut Fields {
     }
 }
 
-/// No keys of a Generator's own: core packages take none.
+/// No keys of a Generator's own: core packages take none. A package's
+/// schema is named after its keys' type, so this one names `Package`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[schemars(rename = "Package")]
 pub struct NoKeys {}
 
 /// One of `T`'s variants, or none when none of its keys is given. Unlike an

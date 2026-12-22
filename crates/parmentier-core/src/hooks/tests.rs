@@ -192,3 +192,19 @@ fn sha256_is_hex() {
         r#"String("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")"#
     );
 }
+
+#[test]
+fn a_hekate_ini_comes_back_as_it_was() {
+    let ini = "[config]\nupdater2p=1\n\n[Atmosphere PKG3 emuMMC]\npkg3=atmosphere/package3\n\
+               kip1=atmosphere/kips/*\nemummcforce=1\nicon=bootloader/res/emu_boot.bmp\n\n\
+               [Stock sysMMC]\npkg3=atmosphere/package3\nemummc_force_disable=1\nstock=1\n\
+               icon=bootloader/res/stock_boot.bmp\n";
+    let result = run(
+        &hook(Point::Post, "return ini.encode(ini.decode(...))"),
+        Sha256::of(b"seed"),
+        &small_limits(),
+        |lua, _, script| script.call::<String>(lua.create_string(ini)?),
+    )
+    .unwrap();
+    assert_eq!(result, ini);
+}

@@ -1089,6 +1089,9 @@ core's packages are `Package<Main, NoKeys, FilePath>`. In `Packages<E>`:
   an unknown key is still refused, with no list written by hand.
 - `files` keys are `RelativePath`s below the package's folder, such as
   `boot.dol`.
+- The schema names the package after `E`. A Generator chooses that name with
+  `#[schemars(rename = "App")]` on its keys type; the core's `NoKeys` is
+  named `Package`.
 
 `PlanCx::package(entry, place, root)` plans one such package: the main
 source with `Op::Place(place)`, `files` below `root`, and the hooks. Settings
@@ -1442,7 +1445,8 @@ Answers so far. Any of them can be reopened.
 | M2  | Seeds                             | 32 bits, as Luau takes. `post` and `check`: build identity and hook. `transform`: input and hook, so its cache holds.                                                       |
 | M2  | `hook_ticks`                      | Stays 100,000,000 after measuring (10.3).                                                                                                                                  |
 | M2  | Hook writes                       | A hook's writes belong to its package. Its own files are replaced; another package's go through the policy. `remove` takes any file or folder.                            |
-| M2  | INI                               | Sections and `key=value` only, in order; duplicates refused; comments dropped.                                                                                             |
+| M2  | INI                               | Sections and `key=value` only, in order; duplicates refused; comments dropped. hekate's `{caption}` menu lines are not read: a recipe that needs them writes the whole file. |
+| M2  | Schema names                      | A Generator's package is named after its keys type, which the Generator renames: `App` for `apps`.                                                                        |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
 The brief asked for hooks declared with the full source model, `with`
@@ -1451,11 +1455,4 @@ parameters, and `require` of declared modules. N4 drops modules and
 
 ## 20. Open questions
 
-None left for M1. For the M2 review:
-
-- **hekate's `{caption}` lines.** hekate menus may hold lines such as
-  `{--- Custom Firmware ---}`, which the INI codec refuses. Should
-  `ini.decode` keep them, as entries of their section in order?
-- **Schema names.** A Generator's packages appear in the schema as
-  `Package2`, schemars's name for a second `Package`. A clearer name, such as
-  `AppsPackage`, needs a `rename` per instance. Worth it?
+None left for M2. New questions are added here as they come up.

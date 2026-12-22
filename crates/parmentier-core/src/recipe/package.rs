@@ -20,12 +20,14 @@ use crate::hash::Sha256;
 /// A package: a main source and its placement, extra files, and hooks.
 /// Packages are placed in the order written.
 // A Generator's packages take another main source `M`, keys of their own
-// `E`, and `files` keyed by `F`.
+// `E`, and `files` keyed by `F`. The schema names the package after `E`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(bound(
     deserialize = "M: Tagged + Known, E: DeserializeOwned, F: DeserializeOwned + Ord + Clone + fmt::Display"
 ))]
-#[schemars(extend(
+#[schemars(
+    rename = "{E}",
+    extend(
     "unevaluatedProperties" = false,
     // It does something: see `does_something`.
     "allOf" = [{"anyOf": [
@@ -34,7 +36,8 @@ use crate::hash::Sha256;
         {"required": ["github_file"]}, {"required": ["files"]}, {"required": ["post"]},
         {"required": ["check"]}
     ]}]
-))]
+    )
+)]
 pub struct Package<M = Main, E = NoKeys, F = FilePath> {
     /// Refuses unknown keys. First, so a typo is named before the source is
     /// read.
