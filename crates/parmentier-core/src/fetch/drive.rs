@@ -7,7 +7,10 @@ use std::io::{self, Read, Write};
 
 use reqwest::{StatusCode, header::CONTENT_DISPOSITION};
 
-use super::http::{Failure, Http};
+use super::{
+    http::{Failure, Http},
+    progress::{Counted, Progress},
+};
 use crate::recipe::source::{DriveId, HttpsUrl};
 
 /// How much of a page is read to name it.
@@ -21,7 +24,12 @@ pub(crate) fn url(http: &Http, id: &DriveId) -> Result<HttpsUrl, Failure> {
 }
 
 /// Streams the file into `sink`, or says what Drive answered instead.
-pub(crate) fn download(http: &Http, url: &HttpsUrl, sink: &mut dyn Write) -> Result<u64, Failure> {
+pub(crate) fn download(
+    http: &Http,
+    url: &HttpsUrl,
+    sink: &mut dyn Write,
+    progress: &Progress<'_>,
+) -> Result<u64, Failure> {
     let mut response = http.send(url)?;
     match response.status() {
         StatusCode::OK => {}
@@ -44,7 +52,12 @@ pub(crate) fn download(http: &Http, url: &HttpsUrl, sink: &mut dyn Write) -> Res
                 .is_some_and(|start| start.eq_ignore_ascii_case("attachment"))
         });
     if attachment {
-        return io::copy(&mut response, sink)
+        progress.announced(response.content_length());
+        let mut counted = Counted {
+            inner: sink,
+            progress,
+        };
+        return io::copy(&mut response, &mut counted)
             .map_err(|error| format!("incomplete download: {error}"));
     }
     let mut page = Vec::new();

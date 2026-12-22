@@ -3,6 +3,7 @@
 mod drive;
 pub mod github;
 pub mod http;
+pub mod progress;
 
 use std::{
     collections::BTreeMap,
@@ -11,6 +12,7 @@ use std::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use lzma_rust2::XzReader;
@@ -18,6 +20,7 @@ use lzma_rust2::XzReader;
 use self::{
     github::BlobCheck,
     http::{Http, Transport},
+    progress::{Progress, Tracker},
 };
 use crate::{
     Observer, archive,
@@ -35,6 +38,9 @@ use crate::{
 
 /// How many downloads run at once.
 const WORKERS: usize = 4;
+
+/// How often the observer hears of the downloads under way.
+const REPORT_EVERY: Duration = Duration::from_secs(1);
 
 /// Where fetching may go.
 pub enum Network<'a> {
@@ -66,28 +72,40 @@ pub fn fetch(
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<Option<Result<Blob>>>> = Mutex::new(jobs.iter().map(|_| None).collect());
     let offline = matches!(network, Network::Offline);
+    let tracker = Tracker::default();
     std::thread::scope(|scope| {
-        for _ in 0..WORKERS.min(jobs.len()) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((key, job)) = jobs.get(index) else {
-                        break;
-                    };
-                    let fetcher = Fetcher {
-                        cache,
-                        http: http.as_ref(),
-                        offline,
-                        limits: &plan.limits,
-                        observer,
-                    };
-                    let result = fetcher.run(key).map_err(|error| error.at(&job.at));
-                    if let Ok(mut results) = results.lock() {
-                        results[index] = Some(result);
+        scope.spawn(|| tracker.report(observer, REPORT_EVERY));
+        let workers: Vec<_> = (0..WORKERS.min(jobs.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((key, job)) = jobs.get(index) else {
+                            break;
+                        };
+                        let fetcher = Fetcher {
+                            cache,
+                            http: http.as_ref(),
+                            offline,
+                            limits: &plan.limits,
+                            observer,
+                            tracker: &tracker,
+                            job: index,
+                            place: job.at.place(),
+                        };
+                        let result = fetcher.run(key).map_err(|error| error.at(&job.at));
+                        if let Ok(mut results) = results.lock() {
+                            results[index] = Some(result);
+                        }
                     }
-                }
-            });
+                })
+            })
+            .collect();
+        for worker in workers {
+            // A worker that panicked leaves its result empty, reported below.
+            let _ = worker.join();
         }
+        tracker.stop();
     });
     let results = results
         .into_inner()
@@ -131,6 +149,11 @@ struct Fetcher<'a> {
     offline: bool,
     limits: &'a Limits,
     observer: &'a dyn Observer,
+    tracker: &'a Tracker,
+    /// The job's index, which names its download.
+    job: usize,
+    /// Where the recipe first names the job.
+    place: String,
 }
 
 const NEEDS_SHA256: &str = "the release states no SHA-256 for the asset: give its sha256";
@@ -180,9 +203,9 @@ impl Fetcher<'_> {
                     url: format!("google_drive {id}"),
                     reason,
                 })?;
-                self.observer.progress(&format!("downloading {url}"));
+                let progress = self.start(&url, None);
                 let mut pending = self.cache.pending()?;
-                drive::download(http, &url, &mut pending).map_err(|reason| {
+                drive::download(http, &url, &mut pending, &progress).map_err(|reason| {
                     ErrorKind::Download {
                         url: url.to_string(),
                         reason,
@@ -230,9 +253,9 @@ impl Fetcher<'_> {
                 let git_blob =
                     github::find_file(http, self.cache, file).map_err(ErrorKind::Github)?;
                 let url = github::file_url(http, file).map_err(ErrorKind::Github)?;
-                self.observer.progress(&format!("downloading {url}"));
+                let progress = self.start(&url, None);
                 let mut checked = BlobCheck::new(self.cache.pending()?, git_blob);
-                http.download(&url, &mut checked)
+                http.download(&url, &mut checked, &progress)
                     .map_err(|reason| ErrorKind::Download {
                         url: url.to_string(),
                         reason,
@@ -269,17 +292,32 @@ impl Fetcher<'_> {
         )
         .map_err(ErrorKind::Github)?;
         let mut manifest = Vec::new();
+        let total = paths
+            .iter()
+            .map(|(index, _)| files[*index].blob.size())
+            .sum();
+        self.observer.progress(&format!(
+            "downloading {}: {} of {tree}",
+            self.place,
+            match paths.len() {
+                1 => "1 file".to_owned(),
+                count => format!("{count} files"),
+            }
+        ));
+        let progress = self
+            .tracker
+            .start(self.job, self.place.clone(), Some(total));
         for (index, path) in paths {
             let file = &files[index];
             let url = github::raw_url(http, &tree.repo, tree.commit, &file.path)
                 .map_err(ErrorKind::Github)?;
-            self.observer.progress(&format!("downloading {url}"));
             let failed = |reason| ErrorKind::Download {
                 url: url.to_string(),
                 reason,
             };
             let mut checked = BlobCheck::new(self.cache.pending()?, file.blob);
-            http.download(&url, &mut checked).map_err(failed)?;
+            http.download(&url, &mut checked, &progress)
+                .map_err(failed)?;
             let pending = checked.finish().map_err(failed)?;
             let Blob::File { sha256, .. } = self.cache.store(pending, None)? else {
                 return Err(ErrorKind::Cache("a download was not stored".into()).into());
@@ -305,10 +343,17 @@ impl Fetcher<'_> {
         }
     }
 
+    /// Says the download of `url` begins, and lists it until it ends.
+    fn start(&self, url: &HttpsUrl, size: Option<u64>) -> Progress<'_> {
+        self.observer
+            .progress(&format!("downloading {}: {url}", self.place));
+        self.tracker.start(self.job, self.place.clone(), size)
+    }
+
     fn download(&self, http: &Http, url: &HttpsUrl, sha256: Sha256) -> Result<Blob> {
-        self.observer.progress(&format!("downloading {url}"));
+        let progress = self.start(url, None);
         let mut pending = self.cache.pending()?;
-        http.download(url, &mut pending)
+        http.download(url, &mut pending, &progress)
             .map_err(|reason| ErrorKind::Download {
                 url: url.to_string(),
                 reason,

@@ -16,6 +16,8 @@ use reqwest::{
 use rustls::{ClientConfig, RootCertStore, pki_types::CertificateDer};
 
 use nnn::{NNNewType as _, nnn};
+
+use super::progress::{Counted, Progress};
 use url::Url;
 
 use crate::recipe::source::HttpsUrl;
@@ -209,9 +211,21 @@ impl Http {
         Ok(bytes)
     }
 
-    /// Streams a file of any size into `sink`.
-    pub(crate) fn download(&self, url: &HttpsUrl, sink: &mut dyn Write) -> Result<u64, Failure> {
-        io::copy(&mut self.response(url)?, sink)
+    /// Streams a file of any size into `sink`, telling `progress` its
+    /// size and each byte received.
+    pub(crate) fn download(
+        &self,
+        url: &HttpsUrl,
+        sink: &mut dyn Write,
+        progress: &Progress<'_>,
+    ) -> Result<u64, Failure> {
+        let mut response = self.response(url)?;
+        progress.announced(response.content_length());
+        let mut counted = Counted {
+            inner: sink,
+            progress,
+        };
+        io::copy(&mut response, &mut counted)
             .map_err(|error| format!("incomplete download: {error}"))
     }
 }

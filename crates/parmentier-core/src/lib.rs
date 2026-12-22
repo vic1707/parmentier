@@ -38,6 +38,7 @@ pub use self::{
     fetch::{
         Network,
         http::{BaseUrl, Roots, Transport},
+        progress::{Download, readable_size},
     },
     hash::Sha256,
     plan::Plan,
@@ -48,6 +49,9 @@ pub use self::{
 pub trait Observer: Sync {
     /// Something under way, such as a download.
     fn progress(&self, _message: &str) {}
+    /// The downloads under way, about once a second while there are any,
+    /// then once with none left.
+    fn downloads(&self, _downloads: &[Download]) {}
     /// Something the user should know, such as a file replaced by another
     /// package's, or a hook's `log.warn`.
     fn notice(&self, _message: &str) {}
@@ -102,6 +106,9 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
     let mut trees = Vec::new();
     for target in &plan.targets {
         let at = Location::default().target(&target.name);
+        options
+            .observer
+            .progress(&format!("placing {}", target.name));
         let mut tree = place::place(target, &mut archives, &mut readers, &hooks)?;
         for package in &target.packages {
             hooks.post(package, &mut tree, &mut readers)?;
@@ -129,6 +136,9 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
         }
         trees.push((target.name.clone(), tree));
     }
+    options
+        .observer
+        .progress(&format!("writing {}", output.display()));
     let staging = publish::Staging::new(output)?;
     match (options.target, trees.as_slice()) {
         (Some(_), [(_, tree)]) => materialize::materialize(tree, staging.path(), &mut readers)?,
