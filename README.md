@@ -90,6 +90,10 @@ it to a folder to keep downloads between builds. `parm build --offline` then
 uses the cache only. `parm cache gc` removes partial downloads and old files.
 `parm cache verify` hashes every cached file again.
 
+Each download is named by its package when it starts. On a terminal, the last
+line then counts the bytes each download has received; elsewhere, a `still
+receiving` line comes every 10 seconds.
+
 ## Errors
 
 Errors name the target, the package and the recipe's line, and show that

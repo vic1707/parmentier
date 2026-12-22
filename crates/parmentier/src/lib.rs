@@ -19,6 +19,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -26,8 +27,8 @@ use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use parmentier_core::{
-    Cache, Network, Observer, Options, Recipe, Transport, generator::Generators, plan::Plan,
-    schema::json_schema_with,
+    Cache, Download, Network, Observer, Options, Recipe, Transport, generator::Generators,
+    plan::Plan, schema::json_schema_with,
 };
 
 /// Runs the command line as `name`, reading recipes with the Generators `G`,
@@ -129,20 +130,94 @@ enum CacheCommand {
     Verify,
 }
 
-/// Prints progress, notices and hook logs to stderr.
-struct Printer;
+/// Prints progress, notices and hook logs to stderr. On a terminal, the
+/// downloads under way stay on the last line; elsewhere they get a line
+/// every [`QUIET_TICKS`] seconds.
+struct Printer {
+    terminal: bool,
+    state: Mutex<Status>,
+}
+
+/// How many reports pass between two lines of downloads, off a terminal.
+const QUIET_TICKS: u32 = 10;
+
+#[derive(Default)]
+struct Status {
+    /// The downloads line shown last on the terminal, empty when none is.
+    line: String,
+    /// The reports since the last line, off a terminal.
+    ticks: u32,
+}
+
+impl Printer {
+    fn new() -> Self {
+        Self {
+            terminal: io::stderr().is_terminal(),
+            state: Mutex::default(),
+        }
+    }
+
+    /// Prints `message` above the downloads line.
+    fn line(&self, message: &str) {
+        let Ok(state) = self.state.lock() else {
+            eprintln!("{message}");
+            return;
+        };
+        if state.line.is_empty() {
+            eprintln!("{message}");
+        } else {
+            eprint!("\r\x1b[2K{message}\n");
+            show(&state.line);
+        }
+    }
+}
+
+/// Shows the downloads line, clipped rather than wrapped, so the next one
+/// replaces it.
+fn show(line: &str) {
+    eprint!("\r\x1b[2K\x1b[?7l{line}\x1b[?7h");
+}
 
 impl Observer for Printer {
     fn progress(&self, message: &str) {
-        eprintln!("{message}");
+        self.line(message);
+    }
+
+    fn downloads(&self, downloads: &[Download]) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let line = downloads
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if self.terminal {
+            if line.is_empty() {
+                eprint!("\r\x1b[2K");
+            } else {
+                show(&format!("receiving {line}"));
+            }
+            state.line = if line.is_empty() {
+                line
+            } else {
+                format!("receiving {line}")
+            };
+        } else {
+            state.ticks += 1;
+            if state.ticks >= QUIET_TICKS && !line.is_empty() {
+                state.ticks = 0;
+                eprintln!("still receiving {line}");
+            }
+        }
     }
 
     fn notice(&self, message: &str) {
-        eprintln!("note: {message}");
+        self.line(&format!("note: {message}"));
     }
 
     fn info(&self, message: &str) {
-        eprintln!("{message}");
+        self.line(message);
     }
 }
 
@@ -161,9 +236,15 @@ impl Cli {
             } => {
                 let (source, base) = read_recipe(&recipe, base, !self.no_snippet)?;
                 let recipe = source.parse::<G>()?;
+                let printer = Printer::new();
                 let cache = match env::var_os(CACHE_VARIABLE) {
                     Some(root) => Cache::open(PathBuf::from(root))?,
-                    None => Cache::temporary()?,
+                    None => {
+                        printer.notice(&format!(
+                            "{CACHE_VARIABLE} is not set: downloads are kept for this build only"
+                        ));
+                        Cache::temporary()?
+                    }
                 };
                 let transport = Transport {
                     github_token: env::var("GITHUB_TOKEN")
@@ -180,7 +261,7 @@ impl Cli {
                     } else {
                         Network::Online(&transport)
                     },
-                    observer: &Printer,
+                    observer: &printer,
                 };
                 let report = parmentier_core::build(&recipe, &out, &options)
                     .map_err(|error| source.explain(error))?;
