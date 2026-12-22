@@ -92,6 +92,8 @@ pub struct PackagePlan {
     pub post: Option<HookPlan>,
     /// Run last, read-only.
     pub check: Option<HookPlan>,
+    /// A Generator's placement, whose `check` runs with the check hooks.
+    pub place: Option<Arc<dyn Place>>,
 }
 
 /// Where a hook runs.
@@ -218,6 +220,7 @@ pub fn plan<G>(recipe: &Recipe<G>, base: &Path, only: Option<&str>) -> Result<Pl
                 profile,
                 collisions,
                 root: &DirPath::ROOT,
+                place: None,
             };
             packages.push(planner.package(&package.key, &package.value, main, &shape, &at)?);
         }
@@ -294,12 +297,16 @@ impl PlanCx<'_> {
         let place: Arc<dyn Place> = Arc::new(place);
         let main = entry.value.main.0.as_ref();
         let main = main
-            .map(|archive| self.planner.archive(archive, place, at.clone()))
+            .map(|archive| {
+                self.planner
+                    .archive(archive, Arc::clone(&place), at.clone())
+            })
             .transpose()?;
         let shape = Shape {
             profile: self.profile,
             collisions: self.collisions,
             root,
+            place: Some(place),
         };
         self.planner
             .package(&entry.key, &entry.value, main, &shape, &at)
@@ -329,6 +336,8 @@ struct Shape<'a> {
     collisions: Collisions,
     /// Where relative `files` keys start.
     root: &'a DirPath,
+    /// A Generator's placement.
+    place: Option<Arc<dyn Place>>,
 }
 
 struct Planner {
@@ -365,6 +374,7 @@ impl Planner {
             collisions: package.collisions.unwrap_or(shape.collisions),
             post: self.hook(package.post.as_ref(), Point::Post, at)?,
             check: self.hook(package.check.as_ref(), Point::Check, at)?,
+            place: shape.place.clone(),
         })
     }
 

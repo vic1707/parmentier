@@ -108,12 +108,10 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
         }
         for package in &target.packages {
             hooks.check(package, &tree, &mut readers)?;
-            for placement in &package.placements {
-                if let plan::Op::Place(place) = &placement.op {
-                    place.check(&tree).map_err(|reason| {
-                        Error::from(ErrorKind::Place(reason)).at(&placement.at)
-                    })?;
-                }
+            if let Some(place) = &package.place {
+                place
+                    .check(&tree)
+                    .map_err(|reason| Error::from(ErrorKind::Place(reason)).at(&package.at))?;
             }
         }
         tree.validate()
