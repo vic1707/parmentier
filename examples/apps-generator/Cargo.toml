@@ -1,0 +1,22 @@
+[package]
+name = "apps-generator"
+description = "A parmentier Generator for Homebrew Channel apps: the proof that Generators work"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+parmentier-core.workspace = true
+schemars = "1.2.3"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+jsonschema = { version = "0.65.0", default-features = false }
+serde-saphyr = "3.0.0"
+tempfile.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

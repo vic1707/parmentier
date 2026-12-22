@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: 0BSD
+//! `apps` through the whole pipeline, and in the schema.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Cursor, Write},
+    path::Path,
+};
+
+use apps_generator::Apps;
+use parmentier_core::{Cache, Network, Options, Quiet, Recipe, schema::json_schema_with};
+use serde_json::Value;
+use tempfile::TempDir;
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+fn zip(files: &[&str]) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for name in files {
+        writer
+            .start_file(*name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(name.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// Builds `targets` (the recipe's lines after `targets:`) from a folder
+/// holding the test archives.
+fn build(targets: &str) -> Result<BTreeMap<String, String>, String> {
+    let work = TempDir::new().unwrap();
+    let archives: [(&str, &[&str]); 3] = [
+        (
+            "cleanrip.zip",
+            &["apps/cleanrip/boot.dol", "apps/cleanrip/meta.xml"],
+        ),
+        (
+            "pplus.zip",
+            &[
+                "pplus/apps/project+/boot.elf",
+                "pplus/apps/launcher/boot.dol",
+                "pplus/readme.txt",
+            ],
+        ),
+        ("loose.zip", &["app/boot.dol", "extra/readme.txt"]),
+    ];
+    for (name, files) in archives {
+        fs::write(work.path().join(name), zip(files)).unwrap();
+    }
+    let text = format!("parmentier: 1\ntargets:\n{targets}");
+    let recipe = Recipe::parse_with::<(Apps,)>(&text).map_err(|error| error.to_string())?;
+    let out = work.path().join("out");
+    let cache = Cache::temporary().unwrap();
+    let options = Options {
+        base: work.path(),
+        target: Some("sd"),
+        cache: &cache,
+        network: Network::Offline,
+        observer: &Quiet,
+    };
+    parmentier_core::build(&recipe, &out, &options).map_err(|error| error.to_string())?;
+    Ok(files(&out, &out))
+}
+
+fn files(root: &Path, folder: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(root, &path));
+        } else {
+            let name = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            found.insert(name, fs::read_to_string(&path).unwrap());
+        }
+    }
+    found
+}
+
+#[test]
+fn apps_build_through_the_whole_pipeline() {
+    let built = build(
+        "  sd:
+    profile: fat32
+    packages:
+      readme: {inline: hi, to: /readme.txt}
+    apps:
+      cleanrip: {path: cleanrip.zip}
+      project+: {path: pplus.zip, folder: '*/apps/project+'}
+      nintendont:
+        files:
+          boot.dol: {inline: dol}
+          meta.xml: {inline: <app/>}
+        post: tree:write('/apps/nintendont/made.txt', 'by a hook')
+",
+    )
+    .unwrap();
+    let expected = [
+        ("apps/cleanrip/boot.dol", "apps/cleanrip/boot.dol"),
+        ("apps/cleanrip/meta.xml", "apps/cleanrip/meta.xml"),
+        ("apps/nintendont/boot.dol", "dol"),
+        ("apps/nintendont/made.txt", "by a hook"),
+        ("apps/nintendont/meta.xml", "<app/>"),
+        ("apps/project+/boot.elf", "pplus/apps/project+/boot.elf"),
+        ("readme.txt", "hi"),
+    ];
+    let expected: BTreeMap<String, String> = expected
+        .into_iter()
+        .map(|(path, bytes)| (path.to_owned(), bytes.to_owned()))
+        .collect();
+    assert_eq!(built, expected);
+}
+
+#[test]
+fn an_app_needs_one_boot_folder() {
+    let target = |app: &str| format!("  sd:\n    profile: fat32\n    apps:\n      x: {app}\n");
+    let error = build(&target("{path: pplus.zip}")).unwrap_err();
+    assert_eq!(
+        error,
+        "sd › apps › x (line 6): the archive holds several app folders (pplus/apps/launcher/, pplus/apps/project+/): choose one with `folder`"
+    );
+    let error = build(&target("{path: loose.zip}")).unwrap_err();
+    assert!(
+        error.ends_with(
+            "extra/readme.txt is outside the app's folder: choose the folder with `folder`"
+        ),
+        "{error}"
+    );
+    let error = build(&target("{files: {meta.xml: {inline: x}}}")).unwrap_err();
+    assert_eq!(
+        error,
+        "sd › apps › x (line 6): /apps/x holds no boot.dol or boot.elf"
+    );
+    // The check runs after the hooks.
+    let error = build(&target(
+        "{path: cleanrip.zip, post: \"tree:remove('/apps/x/boot.dol')\"}",
+    ))
+    .unwrap_err();
+    assert!(
+        error.ends_with("/apps/x holds no boot.dol or boot.elf"),
+        "{error}"
+    );
+    let error = build(&target("{folder: x, files: {boot.dol: {inline: x}}}")).unwrap_err();
+    assert!(error.contains("give the archive"), "{error}");
+}
+
+#[test]
+fn errors_inside_apps_keep_their_line() {
+    let error = build(
+        "  sd:\n    profile: fat32\n    apps:\n      cleanrip: {path: cleanrip.zip}\n      Bad: {path: cleanrip.zip}\n",
+    )
+    .unwrap_err();
+    assert!(error.starts_with("line 7: "), "{error}");
+    let error = build(
+        "  sd:\n    profile: fat32\n    apps:\n      cleanrip: {path: cleanrip.zip}\n    appz: {}\n",
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps"
+    );
+    let error = build("  sd:\n    profile: fat32\n    packages:\n      x: {inline: a, to: /a}\n    apps:\n      x: {path: cleanrip.zip}\n").unwrap_err();
+    assert!(
+        error.starts_with("sd › apps › x (line 8): two packages are named x"),
+        "{error}"
+    );
+}
+
+fn validator() -> (Value, jsonschema::Validator) {
+    let schema: Value = serde_json::from_str(&json_schema_with::<(Apps,)>()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    (schema, validator)
+}
+
+fn recipe(apps: &str) -> String {
+    format!("parmentier: 1\ntargets:\n  sd:\n    profile: fat32\n    apps:\n      {apps}\n")
+}
+
+#[test]
+fn the_schema_holds_apps() {
+    let (schema, validator) = validator();
+    let target = &schema["$defs"]["Target"];
+    assert!(target["properties"]["apps"].is_object(), "{target:#}");
+    assert_eq!(
+        target["anyOf"],
+        serde_json::json!([{"required": ["packages"]}, {"required": ["apps"]}])
+    );
+    let accepted = [
+        recipe("x: {path: a.zip}"),
+        recipe("x: {path: a.zip, folder: '*/apps/x'}"),
+        recipe("x: {files: {boot.dol: {inline: x}}}"),
+        recipe("x: {github: {repo: o/r, tag: v1, asset: a.zip}, transform: 'return ...'}"),
+    ];
+    for yaml in accepted {
+        assert!(
+            Recipe::parse_with::<(Apps,)>(&yaml).is_ok(),
+            "the parser refuses\n{yaml}"
+        );
+        let json: Value = serde_saphyr::from_str(&yaml).unwrap();
+        assert!(validator.is_valid(&json), "the schema refuses\n{yaml}");
+    }
+    let refused = [
+        ("a placement", recipe("x: {path: a.zip, unpack: /}")),
+        ("inline text", recipe("x: {inline: hi}")),
+        ("a member", recipe("x: {path: a.zip, member: boot.dol}")),
+        (
+            "an absolute files key",
+            recipe("x: {files: {/boot.dol: {inline: x}}}"),
+        ),
+        ("an unknown key", recipe("x: {path: a.zip, foldr: x}")),
+        ("a bad name", recipe("X: {path: a.zip}")),
+        (
+            "no apps",
+            "parmentier: 1\ntargets: {sd: {profile: fat32, apps: {}}}".to_owned(),
+        ),
+    ];
+    for (rule, yaml) in refused {
+        assert!(
+            Recipe::parse_with::<(Apps,)>(&yaml).is_err(),
+            "the parser accepts {rule}"
+        );
+        let json: Value = serde_saphyr::from_str(&yaml).unwrap();
+        assert!(!validator.is_valid(&json), "the schema accepts {rule}");
+    }
+    // Without the Generator, `apps` is unknown.
+    assert!(Recipe::parse(&recipe("x: {path: a.zip}")).is_err());
+}
