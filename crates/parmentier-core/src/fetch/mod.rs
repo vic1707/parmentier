@@ -20,7 +20,7 @@ use self::{
     http::{Http, Transport},
 };
 use crate::{
-    Observer,
+    Observer, archive,
     blob::Blob,
     cache::Cache,
     error::{ErrorKind, Result, read},
@@ -28,7 +28,7 @@ use crate::{
     plan::{FetchJob, JobKey, Plan},
     recipe::{
         Limits,
-        source::{GithubFile, HttpsUrl},
+        source::{GithubFile, GithubTree, HttpsUrl},
     },
     sys,
 };
@@ -106,6 +106,7 @@ fn needs_network(plan: &Plan, cache: &Cache) -> bool {
         JobKey::Url(_, sha256) | JobKey::GoogleDrive(_, sha256) => cache.blob(*sha256).is_none(),
         JobKey::Github(_, sha256) => sha256.is_none_or(|sha256| cache.blob(sha256).is_none()),
         JobKey::GithubFile(file, _) => checked_blob(cache, file).is_none(),
+        JobKey::GithubTree(tree) => checked_tree(cache, tree).is_none(),
         JobKey::Path(..) | JobKey::Bytes(_) | JobKey::Xz(_) => false,
     })
 }
@@ -114,6 +115,14 @@ fn needs_network(plan: &Plan, cache: &Cache) -> bool {
 fn checked_blob(cache: &Cache, file: &GithubFile) -> Option<Blob> {
     let sha256: Sha256 = cache.record(&github::checked_record(file))?;
     cache.blob(sha256)
+}
+
+/// The manifest of the files a github_tree check approved before, if the
+/// cache still holds it and every file it names.
+fn checked_tree(cache: &Cache, tree: &GithubTree) -> Option<Blob> {
+    let sha256: Sha256 = cache.record(&github::tree_checked_record(tree))?;
+    let blob = cache.blob(sha256)?;
+    archive::manifest_listing(&blob, cache).map(|_| blob)
 }
 
 struct Fetcher<'a> {
@@ -161,6 +170,7 @@ impl Fetcher<'_> {
                 let http = self.online(&format!("{url} is not in the cache"))?;
                 self.download(http, url, *sha256)
             }
+            JobKey::GithubTree(tree) => self.github_tree(tree),
             JobKey::GoogleDrive(id, sha256) => {
                 if let Some(blob) = self.cache.blob(*sha256) {
                     return Ok(blob);
@@ -239,6 +249,52 @@ impl Fetcher<'_> {
                 Ok(blob)
             }
         }
+    }
+
+    /// Downloads every file the glob matches, each checked against the
+    /// commit, and stores their manifest.
+    fn github_tree(&self, tree: &GithubTree) -> Result<Blob> {
+        if let Some(blob) = checked_tree(self.cache, tree) {
+            return Ok(blob);
+        }
+        let http = self.online(&format!(
+            "{tree} has not been checked against its commit in the cache"
+        ))?;
+        let files = github::find_tree(http, self.cache, tree).map_err(ErrorKind::Github)?;
+        let paths = archive::tree_paths(
+            files
+                .iter()
+                .map(|file| (file.path.as_str(), file.blob.size())),
+            self.limits,
+        )
+        .map_err(ErrorKind::Github)?;
+        let mut manifest = Vec::new();
+        for (index, path) in paths {
+            let file = &files[index];
+            let url = github::raw_url(http, &tree.repo, tree.commit, &file.path)
+                .map_err(ErrorKind::Github)?;
+            self.observer.progress(&format!("downloading {url}"));
+            let failed = |reason| ErrorKind::Download {
+                url: url.to_string(),
+                reason,
+            };
+            let mut checked = BlobCheck::new(self.cache.pending()?, file.blob);
+            http.download(&url, &mut checked).map_err(failed)?;
+            let pending = checked.finish().map_err(failed)?;
+            let Blob::File { sha256, .. } = self.cache.store(pending, None)? else {
+                return Err(ErrorKind::Cache("a download was not stored".into()).into());
+            };
+            manifest.push((path, sha256, file.mode));
+        }
+        let bytes = archive::manifest(manifest).map_err(ErrorKind::Cache)?;
+        let blob = self.cache.store_bytes(&bytes, None)?;
+        if let Blob::File { sha256, .. } = &blob {
+            // A failure to record only costs the downloads next time.
+            let _ = self
+                .cache
+                .set_record(&github::tree_checked_record(tree), sha256);
+        }
+        Ok(blob)
     }
 
     /// The client, or an error saying what an offline build lacks.

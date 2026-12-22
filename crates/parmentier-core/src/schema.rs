@@ -65,6 +65,8 @@ mod tests {
             ),
             "a:\n  files:\n    /x.ini: {inline: '[a]'}\n    /y.bin: {path: y.zip, member: y.bin}".to_owned(),
             format!("a: {{google_drive: 1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP, sha256: {SHA}, folder: {{from: 'x*', to: /}}}}"),
+            format!("a: {{github_tree: {{repo: o/r, commit: {COMMIT}, path: 'a/{{x,y}}/*.yaml'}}, unpack: /}}"),
+            format!("a: {{github_tree: {{repo: o/r, commit: {COMMIT}, path: 'a/**'}}, member: a/b.ini, to: /b.ini}}"),
             "a: {post: 'log.info(1)'}".to_owned(),
             "a: {inline: hi, to: /a, x-version: 1.1.1, x-note: {by: hand}}".to_owned(),
             "a: {x-note: b, post: x}".to_owned(),
@@ -138,6 +140,24 @@ mod tests {
                 "a: {github_file: {repo: o/r, commit: abc123, path: a}, to: /a}".to_owned(),
             ),
             ("bad sha256", "a: {path: a, sha256: abc, to: /a}".to_owned()),
+            (
+                "tree with a sha256",
+                format!(
+                    "a: {{github_tree: {{repo: o/r, commit: {COMMIT}, path: 'a/*'}}, sha256: {SHA}, unpack: /}}"
+                ),
+            ),
+            (
+                "tree in files",
+                format!(
+                    "a: {{files: {{/a: {{github_tree: {{repo: o/r, commit: {COMMIT}, path: a}}}}}}}}"
+                ),
+            ),
+            (
+                "tree from the root",
+                format!(
+                    "a: {{github_tree: {{repo: o/r, commit: {COMMIT}, path: '/a/*'}}, unpack: /}}"
+                ),
+            ),
             (
                 "drive without sha256",
                 "a: {google_drive: 1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP, unpack: /}".to_owned(),

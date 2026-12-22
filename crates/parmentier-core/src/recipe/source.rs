@@ -168,6 +168,39 @@ fn names(text: &str, blank: bool) -> bool {
 )]
 pub struct RepoPath(String);
 
+fn tree_glob(text: &str) -> Option<globset::GlobMatcher> {
+    GlobBuilder::new(text)
+        .literal_separator(true)
+        .build()
+        .ok()
+        .map(|glob| glob.compile_matcher())
+}
+
+fn is_tree_glob(text: &str) -> bool {
+    !text.is_empty() && !text.starts_with('/') && !text.contains('\\') && tree_glob(text).is_some()
+}
+
+/// A glob over the paths of a repository's files, as the repository lists
+/// them, such as `SaltySD/plugins/*/patches/{0100A,0100B}/*.yaml`. `*` stays
+/// within a folder; `**` crosses folders.
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom, Deref),
+    validators(
+        predicate(with = |text: &String| is_tree_glob(text), error_name = NotATreeGlob)
+            => "a path glob is relative to the repository's root, such as dir/**/*.ini",
+    ),
+    attrs(schemars(extend("pattern" = "^[^/\\\\]"))),
+)]
+pub struct TreeGlob(String);
+
+impl TreeGlob {
+    pub fn is_match(&self, path: &str) -> bool {
+        // Checked when read, so it compiles.
+        tree_glob(self).is_some_and(|glob| glob.is_match(path))
+    }
+}
+
 /// A branch the commit must be on, such as master.
 #[nnn(
     derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
@@ -325,6 +358,30 @@ impl fmt::Display for GithubFile {
     }
 }
 
+/// The files of a GitHub repository at a commit that a glob matches, read
+/// as an archive whose paths are the repository's. Each download is checked
+/// against the file the commit records.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GithubTree {
+    /// Repository as owner/name, such as masagrator/FPSLocker-Warehouse.
+    pub repo: RepoName,
+    /// The commit's full 40-digit hash.
+    pub commit: Commit,
+    /// The files to take: a glob over their paths in the repository.
+    pub path: TreeGlob,
+}
+
+impl fmt::Display for GithubTree {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "github_tree {} {} {}",
+            self.repo, self.commit, self.path
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +413,17 @@ mod tests {
             "file:///etc/passwd",
         ] {
             assert!(bad.parse::<HttpsUrl>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tree_globs_match_repository_paths() {
+        let glob = TreeGlob::try_from("a/{x,y}/*.yaml".to_owned()).unwrap();
+        assert!(glob.is_match("a/x/1.yaml"));
+        assert!(!glob.is_match("a/x/deeper/1.yaml"));
+        assert!(!glob.is_match("a/z/1.yaml"));
+        for bad in ["", "/a/*", "a\\b", "a/[x"] {
+            assert!(TreeGlob::try_from(bad.to_owned()).is_err(), "{bad}");
         }
     }
 

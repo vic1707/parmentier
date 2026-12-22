@@ -215,6 +215,30 @@
         "path"
       ]
     },
+    "GithubTree": {
+      "description": "The files of a GitHub repository at a commit that a glob matches, read\nas an archive whose paths are the repository's. Each download is checked\nagainst the file the commit records.",
+      "type": "object",
+      "properties": {
+        "commit": {
+          "description": "The commit's full 40-digit hash.",
+          "$ref": "#/$defs/Commit"
+        },
+        "path": {
+          "description": "The files to take: a glob over their paths in the repository.",
+          "$ref": "#/$defs/TreeGlob"
+        },
+        "repo": {
+          "description": "Repository as owner/name, such as masagrator/FPSLocker-Warehouse.",
+          "$ref": "#/$defs/RepoName"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "commit",
+        "path"
+      ]
+    },
     "Hook": {
       "description": "A Luau script: its text, or {path: FILE} for a file beside the recipe.",
       "anyOf": [
@@ -512,6 +536,29 @@
             "google_drive",
             "sha256"
           ]
+        },
+        {
+          "description": "The files of a GitHub repository at a commit that a glob matches,\nplaced as an archive's: each is checked against the commit.",
+          "type": "object",
+          "properties": {
+            "github_tree": {
+              "$ref": "#/$defs/GithubTree"
+            },
+            "transform": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Hook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "$ref": "#/$defs/Placement",
+          "required": [
+            "github_tree"
+          ]
         }
       ]
     },
@@ -632,6 +679,11 @@
             {
               "required": [
                 "google_drive"
+              ]
+            },
+            {
+              "required": [
+                "github_tree"
               ]
             },
             {
@@ -1115,6 +1167,11 @@
         "profile",
         "packages"
       ]
+    },
+    "TreeGlob": {
+      "description": "A glob over the paths of a repository's files, as the repository lists\nthem, such as `SaltySD/plugins/*/patches/{0100A,0100B}/*.yaml`. `*` stays\nwithin a folder; `**` crosses folders.",
+      "type": "string",
+      "pattern": "^[^/\\\\]"
     },
     "Version": {
       "description": "The recipe format's version: 1.",

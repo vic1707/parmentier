@@ -163,6 +163,7 @@ use `to`".
 | `github`      | `{repo, tag, asset}`, a release asset         | Required only when the release publishes no digest        | Yes              |
 | `github_file` | `{repo, commit, path, branch?}`, a repo file  | Optional; the commit's git blob hash is always checked    | Yes              |
 | `google_drive`| A shared file's id, the part after `/file/d/` | **Required**                                              | Yes              |
+| `github_tree` | `{repo, commit, path}`, `path` a glob         | None: each file's git blob hash is checked                | Yes; main source only |
 
 A key a source does not take is refused: `sha256` beside `inline`, `newline`
 beside `path`, `member` beside `unpack`. Text is never an archive, so an
@@ -287,6 +288,36 @@ move. parmentier lists the commit's tree through the GitHub API (one request per
 commit) and checks the download against the git blob hash and size that the
 commit records. This is ported from wiiform's `github.rs` (`RepoFile::find`,
 `BlobCheck`). The file comes from the commit even when `branch` is given.
+
+**github_tree**
+
+```yaml
+fpslocker-configs:
+  # renovate: datasource=git-refs depName=masagrator/FPSLocker-Warehouse ref=v4
+  github_tree:
+    repo: masagrator/FPSLocker-Warehouse
+    commit: b035d96e26a3572f9c34c229c6e10baa64ab28f5
+    path: "SaltySD/plugins/FPSLocker/patches/{01007EF00011E000,0100F2C0115B6000}/*.yaml"
+  unpack: /
+```
+
+The files of a commit that the `path` glob matches, placed as an archive's
+members: their paths are the repository's, and `unpack`, `extract`, `folder`
+and `to` with `member` place them. `to` alone is refused, since a tree is
+never one file; a `files` entry, which is one file, takes `github_file`
+instead. `*` stays within a folder and `**` crosses folders. Folders are left
+out; a link or a submodule the glob matches is refused, as is a glob that
+matches nothing. The paths and sizes are checked as an archive's are, against
+the same limits, before anything downloads.
+
+The commit's tree is listed once, as for `github_file`. Each file then
+downloads from `raw.githubusercontent.com` and is checked against its git blob
+hash, so no `sha256` is given. A file git records as executable keeps 0755.
+The files are stored in the cache, with a manifest of their paths, SHA-256s
+and modes. The manifest is the job's blob: its hash enters the build identity,
+and a record keyed by the repository, the commit and the glob lets an offline
+build find it. A Renovate `git-refs` bump of the commit takes in the files the
+glob matches then, with no other edit.
 
 **google_drive**
 
@@ -1502,6 +1533,7 @@ Answers so far. Any of them can be reopened.
 | M2  | Schema names                      | A Generator's package is named after its keys type, which the Generator renames: `App` for `apps`.                                                                        |
 | M2+ | 7z archives                       | Read with `sevenz-rust2` and unpacked into the cache, as solid RARs are, with RAR's checks. For mods that ship only as .7z, such as CHAO5. |
 | M2+ | `google_drive` source             | A source of its own rather than a `url`: it builds the URL, skips the virus-scan page, and names a quota page instead of reporting a SHA-256 mismatch. `sha256` is required. |
+| M2+ | `github_tree` source              | A glob over a commit's files, read as an archive: per-version files (FPSLocker configs) arrive with a commit bump, unlisted. No `sha256`: every file is checked against the commit. Main source only. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 

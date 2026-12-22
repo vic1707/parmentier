@@ -13,7 +13,10 @@ use super::{
     keyed::{self, Implicit, Known, KnownKeys, NoKeys, One, Tagged},
     op::{Extract, Folder},
     path::{DirPath, FilePath},
-    source::{ArchivePath, Base64, DriveId, GithubAsset, GithubFile, HttpsUrl, LocalPath, Newline},
+    source::{
+        ArchivePath, Base64, DriveId, GithubAsset, GithubFile, GithubTree, HttpsUrl, LocalPath,
+        Newline,
+    },
 };
 use crate::hash::Sha256;
 
@@ -35,7 +38,7 @@ use crate::hash::Sha256;
     "allOf" = [{"anyOf": [
         {"required": ["path"]}, {"required": ["url"]}, {"required": ["inline"]},
         {"required": ["inline_b64"]}, {"required": ["inline_xz"]}, {"required": ["github"]},
-        {"required": ["github_file"]}, {"required": ["google_drive"]}, {"required": ["files"]}, {"required": ["post"]},
+        {"required": ["github_file"]}, {"required": ["google_drive"]}, {"required": ["github_tree"]}, {"required": ["files"]}, {"required": ["post"]},
         {"required": ["check"]}
     ]}]
     )
@@ -69,6 +72,19 @@ impl<M, E, F> Package<M, E, F> {
     }
 }
 
+/// The sources of a `files` entry: one file each.
+const FILE_SOURCES: &[&str] = &[
+    "path",
+    "url",
+    "inline",
+    "inline_b64",
+    "inline_xz",
+    "github",
+    "github_file",
+    "google_drive",
+];
+
+/// A main source's: a `files` entry's, and `github_tree`.
 const SOURCES: &[&str] = &[
     "path",
     "url",
@@ -78,6 +94,7 @@ const SOURCES: &[&str] = &[
     "github",
     "github_file",
     "google_drive",
+    "github_tree",
 ];
 
 /// A package's main source, with its options and its placement.
@@ -152,6 +169,14 @@ pub enum Main {
         #[serde(flatten)]
         placement: One<Placement>,
     },
+    /// The files of a GitHub repository at a commit that a glob matches,
+    /// placed as an archive's: each is checked against the commit.
+    GithubTree {
+        github_tree: GithubTree,
+        transform: Option<Hook>,
+        #[serde(flatten)]
+        placement: One<Placement>,
+    },
 }
 
 impl Tagged for Main {
@@ -166,6 +191,7 @@ impl Tagged for Main {
         "github",
         "github_file",
         "google_drive",
+        "github_tree",
         "sha256",
         "newline",
         "transform",
@@ -193,7 +219,8 @@ impl Main {
             | Self::InlineXz { transform, .. }
             | Self::Github { transform, .. }
             | Self::GithubFile { transform, .. }
-            | Self::GoogleDrive { transform, .. } => transform.as_ref(),
+            | Self::GoogleDrive { transform, .. }
+            | Self::GithubTree { transform, .. } => transform.as_ref(),
         }
     }
 }
@@ -287,7 +314,7 @@ pub enum Source {
 
 impl Tagged for Source {
     const WHAT: &'static str = "source";
-    const TAGS: &'static [&'static str] = SOURCES;
+    const TAGS: &'static [&'static str] = FILE_SOURCES;
     const KEYS: &'static [&'static str] = &[
         "path",
         "url",
@@ -367,6 +394,11 @@ pub enum Archive {
         sha256: Sha256,
         transform: Option<Hook>,
     },
+    /// The files of a GitHub repository at a commit that a glob matches.
+    GithubTree {
+        github_tree: GithubTree,
+        transform: Option<Hook>,
+    },
 }
 
 impl Tagged for Archive {
@@ -379,6 +411,7 @@ impl Tagged for Archive {
         "github",
         "github_file",
         "google_drive",
+        "github_tree",
     ];
     const KEYS: &'static [&'static str] = &[
         "path",
@@ -388,6 +421,7 @@ impl Tagged for Archive {
         "github",
         "github_file",
         "google_drive",
+        "github_tree",
         "sha256",
         "transform",
     ];
@@ -408,7 +442,8 @@ impl Archive {
             | Self::InlineXz { transform, .. }
             | Self::Github { transform, .. }
             | Self::GithubFile { transform, .. }
-            | Self::GoogleDrive { transform, .. } => transform.as_ref(),
+            | Self::GoogleDrive { transform, .. }
+            | Self::GithubTree { transform, .. } => transform.as_ref(),
         }
     }
 }

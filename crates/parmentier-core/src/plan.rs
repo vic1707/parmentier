@@ -21,7 +21,7 @@ use crate::{
         op::{Extract, Folder},
         package::{self, Archive, Main, Package, Source},
         path::{DirPath, FilePath, RelativePath, TreePath},
-        source::{ArchivePath, DriveId, GithubAsset, GithubFile, HttpsUrl, LocalPath},
+        source::{ArchivePath, DriveId, GithubAsset, GithubFile, GithubTree, HttpsUrl, LocalPath},
     },
     sys,
 };
@@ -58,6 +58,8 @@ pub enum JobKey {
     Github(GithubAsset, Option<Sha256>),
     GithubFile(GithubFile, Option<Sha256>),
     GoogleDrive(DriveId, Sha256),
+    /// Files of a commit, read as an archive.
+    GithubTree(GithubTree),
 }
 
 /// The source as the recipe names it, for notices and `parm check`.
@@ -71,6 +73,7 @@ impl fmt::Display for JobKey {
             Self::Github(asset, _) => write!(formatter, "{asset}"),
             Self::GithubFile(file, _) => write!(formatter, "{file}"),
             Self::GoogleDrive(id, _) => write!(formatter, "google_drive {id}"),
+            Self::GithubTree(tree) => write!(formatter, "{tree}"),
         }
     }
 }
@@ -425,6 +428,7 @@ impl Planner {
                 sha256,
                 ..
             } => JobKey::GoogleDrive(google_drive.clone(), *sha256),
+            Archive::GithubTree { github_tree, .. } => JobKey::GithubTree(github_tree.clone()),
         };
         Ok(Placement {
             job: self.add(job, &at),
@@ -517,6 +521,11 @@ impl Planner {
                 JobKey::GoogleDrive(google_drive.clone(), *sha256),
                 placement,
             ),
+            Main::GithubTree {
+                github_tree,
+                placement,
+                ..
+            } => (JobKey::GithubTree(github_tree.clone()), placement),
         };
         let (op, member) = match &placement.0 {
             package::Placement::To { to, member } => (Op::To(to.clone()), member.clone()),
@@ -524,6 +533,12 @@ impl Planner {
             package::Placement::Extract { extract } => (Op::Extract(extract.clone()), None),
             package::Placement::Folder { folder } => (Op::Folder(folder.clone()), None),
         };
+        if let (JobKey::GithubTree(_), Op::To(_), None) = (&job, &op, &member) {
+            return Err(recipe(
+                "a github_tree holds several files: place them with unpack, extract or folder, or take one with `member`",
+            )
+            .at(&at));
+        }
         Ok(Placement {
             job: self.add(job, &at),
             member,

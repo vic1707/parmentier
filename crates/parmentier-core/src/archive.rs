@@ -305,6 +305,51 @@ fn rar_list(
     store(unpacked, folders, cache, &record_path)
 }
 
+/// The paths of a commit's files, by their index in `names`, checked as an
+/// archive's are: each a safe path, listed once, within the limits.
+pub(crate) fn tree_paths<'a>(
+    names: impl IntoIterator<Item = (&'a str, u64)>,
+    limits: &Limits,
+) -> Result<Vec<(usize, TreePath)>, Failure> {
+    let mut checked = Names::new(limits);
+    let mut paths = Vec::new();
+    for (index, (name, size)) in names.into_iter().enumerate() {
+        if let Some(path) = checked.add(name, false, size)? {
+            paths.push((index, path));
+        }
+    }
+    checked.finish()?;
+    Ok(paths)
+}
+
+/// A github_tree's files as the cache keeps them: the record of an unpacked
+/// archive, stored as a blob of its own, whose SHA-256 names the files.
+pub(crate) fn manifest(files: Vec<(TreePath, Sha256, u32)>) -> Result<Vec<u8>, Failure> {
+    let record = UnpackedRecord {
+        files: files
+            .into_iter()
+            .map(|(path, sha256, mode)| UnpackedFile {
+                path: path.to_string(),
+                sha256,
+                mode,
+            })
+            .collect(),
+        folders: Vec::new(),
+    };
+    serde_json::to_vec(&record).map_err(|error| format!("cannot record the files: {error}"))
+}
+
+/// The listing a manifest records, if the cache still holds every file.
+pub(crate) fn manifest_listing(blob: &Blob, cache: &Cache) -> Option<Listing> {
+    let Blob::File { path, .. } = blob else {
+        return None;
+    };
+    let record: UnpackedRecord = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let mut listing = from_record(&record, cache)?;
+    listing.files.sort_by(|a, b| a.path.cmp(&b.path));
+    Some(listing)
+}
+
 /// The listing of an archive unpacked before, if the cache still holds it.
 fn recorded(cache: &Cache, record_path: &Path) -> Option<Listing> {
     cache

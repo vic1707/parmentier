@@ -44,8 +44,12 @@ impl<'a> Archives<'a> {
     fn listing(&mut self, job: &JobKey) -> Result<&Listing> {
         if !self.listings.contains_key(job) {
             let blob = self.blob(job)?;
-            let listing =
-                archive::list(blob, self.cache, self.limits).map_err(ErrorKind::Archive)?;
+            // A github_tree's blob is the manifest of its files, never an archive.
+            let listing = match job {
+                JobKey::GithubTree(tree) => archive::manifest_listing(blob, self.cache)
+                    .ok_or_else(|| ErrorKind::Cache(format!("the cache lost files of {tree}")))?,
+                _ => archive::list(blob, self.cache, self.limits).map_err(ErrorKind::Archive)?,
+            };
             self.listings.insert(job.clone(), listing);
         }
         self.listings

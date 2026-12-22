@@ -436,3 +436,142 @@ fn a_drive_file_must_match_its_sha256() {
     );
     assert!(error.contains("does not match its SHA-256"), "{error}");
 }
+
+// ---- github_tree ----
+
+fn warehouse(server: &Server) {
+    let blob = |path: &str, mode: &str, contents: &[u8]| serde_json::json!({"path": path, "mode": mode, "type": "blob", "sha": git_sha1(contents), "size": contents.len()});
+    let tree = serde_json::json!({
+        "truncated": false,
+        "tree": [
+            {"path": "p", "mode": "040000", "type": "tree", "sha": git_sha1(b"")},
+            blob("p/A/1.yaml", "100644", b"a1"),
+            blob("p/A/2.yaml", "100644", b"a2"),
+            blob("p/B/1.yaml", "100644", b"b1"),
+            blob("p/B/run.sh", "100755", b"#!/bin/sh\n"),
+            blob("p/C/1.yaml", "100644", b"c1"),
+            blob("p/link.yaml", "120000", b"A/1.yaml"),
+            {"path": "p/sub", "mode": "160000", "type": "commit", "sha": git_sha1(b"")},
+        ],
+    });
+    server.route(
+        &format!("/api/repos/o/r/git/trees/{COMMIT}?recursive=1"),
+        Reply::Ok(serde_json::to_vec(&tree).unwrap()),
+    );
+    for (path, contents) in [
+        ("p/A/1.yaml", &b"a1"[..]),
+        ("p/A/2.yaml", b"a2"),
+        ("p/B/1.yaml", b"b1"),
+        ("p/B/run.sh", b"#!/bin/sh\n"),
+        ("p/C/1.yaml", b"c1"),
+    ] {
+        server.route(
+            &format!("/raw/o/r/{COMMIT}/{path}"),
+            Reply::Ok(contents.to_vec()),
+        );
+    }
+}
+
+fn github_tree(glob: &str, placement: &str) -> String {
+    format!("a: {{github_tree: {{repo: o/r, commit: {COMMIT}, path: '{glob}'}}, {placement}}}")
+}
+
+#[test]
+fn a_tree_places_the_files_its_glob_matches_then_builds_offline() {
+    let server = Server::start();
+    warehouse(&server);
+    let work = Workspace::new();
+    let package = github_tree("p/{A,B}/*.yaml", "unpack: /");
+    work.build_online(&package, &server.transport()).unwrap();
+    let placed = files(&work.out());
+    let names: Vec<&String> = placed.keys().collect();
+    assert_eq!(names, ["p/A/1.yaml", "p/A/2.yaml", "p/B/1.yaml"]);
+    assert_eq!(placed["p/B/1.yaml"], b"b1");
+    let requests = server.requests().len();
+    assert_eq!(requests, 4, "one listing and three files");
+    std::fs::remove_dir_all(work.out()).unwrap();
+    work.build("posix", &package).unwrap();
+    std::fs::remove_dir_all(work.out()).unwrap();
+    work.build_online(&package, &server.transport()).unwrap();
+    assert_eq!(
+        server.requests().len(),
+        requests,
+        "the cache serves later builds"
+    );
+}
+
+#[test]
+fn a_tree_keeps_executables_and_takes_extract_and_member() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = Server::start();
+    warehouse(&server);
+    let work = Workspace::new();
+    work.build_online(
+        &github_tree("p/B/*", "extract: {'p/*/**': /x/}"),
+        &server.transport(),
+    )
+    .unwrap();
+    let mode = std::fs::metadata(work.out().join("x/run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o755);
+    let work = Workspace::new();
+    work.build_online(
+        &github_tree("p/*/1.yaml", "member: p/C/1.yaml, to: /c.yaml"),
+        &server.transport(),
+    )
+    .unwrap();
+    assert_eq!(files(&work.out())["c.yaml"], b"c1");
+}
+
+#[test]
+fn a_tree_file_must_be_what_the_commit_records() {
+    let server = Server::start();
+    warehouse(&server);
+    server.route(
+        &format!("/raw/o/r/{COMMIT}/p/A/2.yaml"),
+        Reply::Ok(b"tampered".to_vec()),
+    );
+    let error = online(
+        &Workspace::new(),
+        &github_tree("p/A/*", "unpack: /"),
+        &server.transport(),
+    );
+    assert!(
+        error.contains("does not match the file the commit records"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_tree_glob_must_match_regular_files() {
+    let server = Server::start();
+    warehouse(&server);
+    for (glob, what) in [
+        ("q/*", "no file of the o/r commit"),
+        ("p/*.yaml", "p/link.yaml in the o/r commit"),
+        ("p/s*", "is a submodule"),
+    ] {
+        let error = online(
+            &Workspace::new(),
+            &github_tree(glob, "unpack: /"),
+            &server.transport(),
+        );
+        assert!(error.contains(what), "{glob}: {error}");
+    }
+}
+
+#[test]
+fn a_tree_is_not_one_file() {
+    let error = Workspace::new().fails("posix", &github_tree("p/*", "to: /a"));
+    assert!(
+        error.contains("a github_tree holds several files"),
+        "{error}"
+    );
+    let error = Workspace::new().fails("posix", &github_tree("p/*", "unpack: /"));
+    assert!(
+        error.contains("has not been checked against its commit"),
+        "{error}"
+    );
+}

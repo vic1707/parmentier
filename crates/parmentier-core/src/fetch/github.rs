@@ -11,9 +11,10 @@ use sha1::{Digest, Sha1};
 
 use super::http::{Failure, Http};
 use crate::{
+    archive::FILE_MODE,
     cache::Cache,
     hash::Sha256,
-    recipe::source::{Branch, Commit, GithubAsset, GithubFile, HttpsUrl, RepoName},
+    recipe::source::{Branch, Commit, GithubAsset, GithubFile, GithubTree, HttpsUrl, RepoName},
 };
 
 /// Largest release metadata read.
@@ -119,6 +120,20 @@ pub(crate) struct GitBlob {
     size: u64,
 }
 
+impl GitBlob {
+    pub(crate) fn size(self) -> u64 {
+        self.size
+    }
+}
+
+/// A file of a commit that a github_tree takes.
+pub(crate) struct TreeFile {
+    pub path: String,
+    pub blob: GitBlob,
+    /// 0755 for a file git records as executable, 0644 otherwise.
+    pub mode: u32,
+}
+
 /// One path of a commit's tree, as GitHub lists it and the cache keeps it.
 #[derive(Clone, Deserialize, Serialize)]
 struct TreeEntry {
@@ -175,14 +190,90 @@ pub(crate) fn checked_record(file: &GithubFile) -> PathBuf {
         .join(Sha256::of(&key).hex())
 }
 
+/// Where the cache records the files a github_tree's glob matched, as the
+/// SHA-256 of their manifest.
+pub(crate) fn tree_checked_record(tree: &GithubTree) -> PathBuf {
+    PathBuf::from("github/tree-checked")
+        .join(owner_and_name(&tree.repo))
+        .join(tree.commit.to_string())
+        .join(Sha256::of(tree.path.as_bytes()).hex())
+}
+
 /// Where the file downloads from.
 pub(crate) fn file_url(http: &Http, file: &GithubFile) -> Result<HttpsUrl, Failure> {
-    http.transport().github_raw.join(&format!(
-        "{}/{}/{}",
-        file.repo,
-        file.commit,
-        url_path(file.path.as_str())
-    ))
+    raw_url(http, &file.repo, file.commit, file.path.as_str())
+}
+
+/// Where a file of a commit downloads from.
+pub(crate) fn raw_url(
+    http: &Http,
+    repo: &RepoName,
+    commit: Commit,
+    path: &str,
+) -> Result<HttpsUrl, Failure> {
+    http.transport()
+        .github_raw
+        .join(&format!("{repo}/{commit}/{}", url_path(path)))
+}
+
+/// What an entry of a commit's tree is when it is not a regular file.
+fn not_regular(entry: &TreeEntry) -> Option<&'static str> {
+    match (entry.kind.as_str(), entry.mode.as_str()) {
+        ("blob", "100644" | "100755") => None,
+        ("blob", "120000") => Some("a symbolic link"),
+        ("tree", _) => Some("a folder"),
+        ("commit", _) => Some("a submodule"),
+        _ => Some("not a regular file"),
+    }
+}
+
+fn git_blob(path: &str, entry: &TreeEntry) -> Result<GitBlob, Failure> {
+    let mut sha1 = [0; 20];
+    hex::decode_to_slice(&entry.sha, &mut sha1)
+        .map_err(|_| format!("GitHub lists an invalid hash for {path}"))?;
+    Ok(GitBlob {
+        sha1,
+        size: entry
+            .size
+            .ok_or_else(|| format!("GitHub lists no size for {path}"))?,
+    })
+}
+
+/// The files of the commit that the glob matches. Folders are left out; a
+/// link or a submodule the glob matches is refused.
+pub(crate) fn find_tree(
+    http: &Http,
+    cache: &Cache,
+    tree: &GithubTree,
+) -> Result<Vec<TreeFile>, Failure> {
+    let (repo, commit) = (&tree.repo, tree.commit);
+    let mut files = Vec::new();
+    for (path, entry) in self::tree(http, cache, repo, commit)? {
+        if entry.kind == "tree" || !tree.path.is_match(&path) {
+            continue;
+        }
+        if let Some(what) = not_regular(&entry) {
+            return Err(format!(
+                "{path} in the {repo} commit {commit} is {what}, which is refused"
+            ));
+        }
+        files.push(TreeFile {
+            blob: git_blob(&path, &entry)?,
+            mode: if entry.mode == "100755" {
+                0o755
+            } else {
+                FILE_MODE
+            },
+            path,
+        });
+    }
+    if files.is_empty() {
+        return Err(format!(
+            "no file of the {repo} commit {commit} matches {}",
+            tree.path
+        ));
+    }
+    Ok(files)
 }
 
 /// The file as the commit records it, from GitHub's listing of the commit's tree.
@@ -199,28 +290,13 @@ pub(crate) fn find_file(http: &Http, cache: &Cache, file: &GithubFile) -> Result
             "the {repo} commit {commit} has no file {path}{hint}"
         ));
     };
-    let what = match (entry.kind.as_str(), entry.mode.as_str()) {
-        ("blob", "100644" | "100755") => None,
-        ("blob", "120000") => Some("a symbolic link"),
-        ("tree", _) => Some("a folder"),
-        ("commit", _) => Some("a submodule"),
-        _ => Some("not a regular file"),
-    };
-    if let Some(what) = what {
+    if let Some(what) = not_regular(entry) {
         return Err(format!("{path} in the {repo} commit {commit} is {what}"));
     }
     if let Some(branch) = &file.branch {
         check_branch(http, repo, commit, branch)?;
     }
-    let mut sha1 = [0; 20];
-    hex::decode_to_slice(&entry.sha, &mut sha1)
-        .map_err(|_| format!("GitHub lists an invalid hash for {path}"))?;
-    Ok(GitBlob {
-        sha1,
-        size: entry
-            .size
-            .ok_or_else(|| format!("GitHub lists no size for {path}"))?,
-    })
+    git_blob(path, entry)
 }
 
 /// Refuses a commit that is not on `branch`, as GitHub compares them.
