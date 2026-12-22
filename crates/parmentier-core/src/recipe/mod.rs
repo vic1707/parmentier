@@ -323,6 +323,21 @@ pub struct Target<G = ()> {
     _generators: PhantomData<fn() -> G>,
 }
 
+impl<G> Target<G> {
+    /// The target, its Generators' keys already read: a recipe holds targets
+    /// read with different Generators this way, such as wiiform's `sd` with
+    /// `bootmii` and `usb` with `rvloader`.
+    pub fn erased(self) -> Target {
+        Target {
+            profile: self.profile,
+            collisions: self.collisions,
+            packages: self.packages,
+            generated: self.generated,
+            _generators: PhantomData,
+        }
+    }
+}
+
 /// An optional key's schema, which `null` does not satisfy: leaving the key
 /// out is the way to give none.
 fn not_null(schema: &mut Schema) {

@@ -283,6 +283,9 @@ fn hosts_give_targets_they_read_themselves() {
     )
     .unwrap();
     assert_eq!(recipe.targets.len(), 1);
+    let posix = "profile: posix\npackages:\n  a: {inline: x, to: /a.txt}\n";
+    let erased: Target = target(posix).value.erased();
+    assert_eq!(erased.profile, Profile::Posix);
     let error = Recipe::<()>::from_targets(Vec::new(), Limits::default()).unwrap_err();
     assert_eq!(error.to_string(), "give at least one entry");
     let error = Recipe::<()>::from_targets(
