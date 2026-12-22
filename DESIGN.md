@@ -1534,6 +1534,7 @@ Answers so far. Any of them can be reopened.
 | M2+ | 7z archives                       | Read with `sevenz-rust2` and unpacked into the cache, as solid RARs are, with RAR's checks. For mods that ship only as .7z, such as CHAO5. |
 | M2+ | `google_drive` source             | A source of its own rather than a `url`: it builds the URL, skips the virus-scan page, and names a quota page instead of reporting a SHA-256 mismatch. `sha256` is required. |
 | M2+ | `github_tree` source              | A glob over a commit's files, read as an archive: per-version files (FPSLocker configs) arrive with a commit bump, unlisted. No `sha256`: every file is checked against the commit. Main source only. |
+| M2+ | wiiform integration             | On a branch of wiiform itself, its `parmentier-core` a path dependency on this checkout. wiiform takes parmentier's format: `sd:` and `usb:` are targets, with `packages:` for `bundles:`, and `apps`, `bootmii` and `rvloader` as wiiform's Generators. The 7z, Drive, `x-` keys and `github_tree` work was merged into `main` first. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
