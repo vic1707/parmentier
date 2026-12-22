@@ -1408,6 +1408,7 @@ dependencies = [
 name = "parmentier"
 version = "0.1.0"
 dependencies = [
+ "annotate-snippets",
  "anyhow",
  "clap",
  "parmentier-core",

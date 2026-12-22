@@ -67,6 +67,16 @@ impl Location {
         }
     }
 
+    /// The target, package and file, as `sd › hekate`, without the line.
+    pub fn place(&self) -> String {
+        let parts: Vec<&str> = [&self.target, &self.key, &self.package, &self.file]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        parts.join(" › ")
+    }
+
     fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -74,13 +84,9 @@ impl Location {
 
 impl fmt::Display for Location {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let parts: Vec<&str> = [&self.target, &self.key, &self.package, &self.file]
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-        formatter.write_str(&parts.join(" › "))?;
-        match (self.line, parts.is_empty()) {
+        let place = self.place();
+        formatter.write_str(&place)?;
+        match (self.line, place.is_empty()) {
             (Some(line), true) => write!(formatter, "line {line}")?,
             (Some(line), false) => write!(formatter, " (line {line})")?,
             (None, _) => {}

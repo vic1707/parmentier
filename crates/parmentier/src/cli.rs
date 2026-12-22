@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: 0BSD
 //! The command line.
 use std::{
-    env,
-    io::{self, Read},
+    env, fmt,
+    io::{self, IsTerminal, Read},
+    ops::Range,
     path::{Path, PathBuf},
     time::Duration,
 };
 
+use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use parmentier_core::{
@@ -19,6 +21,10 @@ use parmentier_core::{
 pub struct Cli {
     #[command(subcommand)]
     command: Command,
+    /// Never shows the recipe's lines in errors, such as for a recipe
+    /// decrypted by sops: an error then names only its line.
+    #[arg(long, global = true)]
+    no_snippet: bool,
 }
 
 #[derive(Subcommand)]
@@ -101,7 +107,8 @@ impl Cli {
                 offline,
                 base,
             } => {
-                let (recipe, base) = read_recipe(&recipe, base)?;
+                let (source, base) = read_recipe(&recipe, base, !self.no_snippet)?;
+                let recipe = source.parse()?;
                 let cache = match env::var_os(CACHE_VARIABLE) {
                     Some(root) => Cache::open(PathBuf::from(root))?,
                     None => Cache::temporary()?,
@@ -123,7 +130,8 @@ impl Cli {
                     },
                     observer: &Printer,
                 };
-                let report = parmentier_core::build(&recipe, &out, &options)?;
+                let report = parmentier_core::build(&recipe, &out, &options)
+                    .map_err(|error| source.explain(error))?;
                 eprintln!("built {} (identity {})", out.display(), report.identity);
                 Ok(())
             }
@@ -132,8 +140,10 @@ impl Cli {
                 target,
                 base,
             } => {
-                let (recipe, base) = read_recipe(&recipe, base)?;
-                let plan = parmentier_core::check(&recipe, &base, target.as_deref())?;
+                let (source, base) = read_recipe(&recipe, base, !self.no_snippet)?;
+                let recipe = source.parse()?;
+                let plan = parmentier_core::check(&recipe, &base, target.as_deref())
+                    .map_err(|error| source.explain(error))?;
                 print_plan(&plan);
                 Ok(())
             }
@@ -174,14 +184,88 @@ impl Cli {
     }
 }
 
-/// Reads and parses the recipe, and finds where its relative paths start.
-fn read_recipe(path: &Path, base: Option<PathBuf>) -> Result<(Recipe, PathBuf)> {
-    let (text, folder) = if path == Path::new("-") {
+/// The recipe's text, and the name errors give it.
+struct Source {
+    name: String,
+    text: String,
+    /// Whether errors show the recipe's lines.
+    snippets: bool,
+}
+
+/// An error written out in full, with the recipe's line it names.
+#[derive(Debug)]
+pub struct Shown(String);
+
+impl fmt::Display for Shown {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Shown {}
+
+impl Source {
+    fn parse(&self) -> Result<Recipe> {
+        Recipe::parse(&self.text).map_err(|error| self.explain(error))
+    }
+
+    /// The error, shown with the recipe's line it names, or else after the
+    /// recipe's name.
+    fn explain(&self, error: parmentier_core::Error) -> anyhow::Error {
+        match self.snippet(&error) {
+            Some(shown) => Shown(shown).into(),
+            None => anyhow::Error::new(error).context(self.name.clone()),
+        }
+    }
+
+    /// The error with the line it names, when snippets are on and it names one.
+    fn snippet(&self, error: &parmentier_core::Error) -> Option<String> {
+        if !self.snippets {
+            return None;
+        }
+        let at = error.location()?;
+        let span = span(&self.text, at.line?, at.column.unwrap_or(1))?;
+        let place = at.place();
+        let title = error.kind().to_string();
+        let report = &[Level::ERROR.primary_title(&title).element(
+            Snippet::source(&self.text).path(&self.name).annotation(
+                AnnotationKind::Primary
+                    .span(span)
+                    .label((!place.is_empty()).then_some(place.as_str())),
+            ),
+        )];
+        let renderer = if io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none() {
+            Renderer::styled()
+        } else {
+            Renderer::plain()
+        };
+        Some(renderer.render(report))
+    }
+}
+
+/// The bytes of `text` from a line and column, both from 1, to the line's end.
+fn span(text: &str, line: u64, column: u64) -> Option<Range<usize>> {
+    let before = usize::try_from(line.checked_sub(1)?).ok()?;
+    let start: usize = text.split_inclusive('\n').take(before).map(str::len).sum();
+    let row = text.get(start..)?.lines().next()?;
+    let column = usize::try_from(column.saturating_sub(1)).ok()?;
+    let from = row
+        .char_indices()
+        .nth(column)
+        .map_or(row.len(), |(byte, _)| byte);
+    let to = row.trim_end().len().max(from);
+    Some(start + from..start + to)
+}
+
+/// Reads the recipe, and finds where its relative paths start.
+fn read_recipe(path: &Path, base: Option<PathBuf>, snippets: bool) -> Result<(Source, PathBuf)> {
+    let (name, text, folder) = if path == Path::new("-") {
         let mut text = String::new();
         io::stdin()
             .read_to_string(&mut text)
             .context("cannot read the recipe from stdin")?;
         (
+            "stdin".to_owned(),
             text,
             env::current_dir().context("cannot find the current folder")?,
         )
@@ -192,17 +276,14 @@ fn read_recipe(path: &Path, base: Option<PathBuf>) -> Result<(Recipe, PathBuf)> 
             Some(parent) if !parent.as_os_str().is_empty() => parent.to_owned(),
             _ => PathBuf::from("."),
         };
-        (text, folder)
+        (path.display().to_string(), text, folder)
     };
-    let recipe = Recipe::parse(&text).map_err(|error| {
-        let name = if path == Path::new("-") {
-            "stdin".to_owned()
-        } else {
-            path.display().to_string()
-        };
-        anyhow::Error::new(error).context(name)
-    })?;
-    Ok((recipe, base.unwrap_or(folder)))
+    let source = Source {
+        name,
+        text,
+        snippets,
+    };
+    Ok((source, base.unwrap_or(folder)))
 }
 
 /// One line per placement: where it is in the recipe, what it places, and from where.
@@ -222,5 +303,20 @@ fn print_plan(plan: &Plan) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::span;
+
+    #[test]
+    fn spans_run_from_the_column_to_the_line_end() {
+        let text = "a: 1\nbé: [x, y]  \n";
+        assert_eq!(span(text, 2, 5), Some(10..16));
+        assert_eq!(&text[10..16], "[x, y]");
+        assert_eq!(span(text, 1, 1), Some(0..4));
+        assert_eq!(span(text, 3, 1), None);
+        assert_eq!(span(text, 0, 1), None);
     }
 }

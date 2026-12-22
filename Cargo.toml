@@ -8,6 +8,7 @@ edition = "2024"
 license = "0BSD"
 
 [workspace.dependencies]
+annotate-snippets = "0.12"
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 parmentier-core = { path = "crates/parmentier-core" }

@@ -1052,14 +1052,33 @@ error: sd › emummc › /atmosphere/hosts/emummc.txt (line 30): the file does n
 error: usb › apps › nintendont (line 12): apps/nintendont/ gets no boot.dol or boot.elf
 ```
 
+When an error names a line, the CLI also shows that line of the recipe, with
+[annotate-snippets](https://crates.io/crates/annotate-snippets), the renderer
+serde-saphyr already uses. The library only gives the line and column; the
+CLI holds the recipe's text and renders. Colours only on a terminal, and never
+with `NO_COLOR`:
+
+```
+error: /a:b: "a:b" holds ':', which FAT32 cannot store
+ --> recipe.yaml:6:7
+  |
+6 |       p: {inline: hi, to: "/a:b"}
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^ sd › p
+```
+
+`--no-snippet` turns this off, so a decrypted recipe's lines never reach a
+terminal or a log: the error then names only its line, as above. Parse errors
+carry no `sd › p`, and a package's own keys point at its first line (see
+[3.2](#32-from-yaml-to-types)).
+
 No `unwrap` or `expect` outside tests. Clippy enforces it (`unwrap_used` and
 `expect_used`, with `allow-unwrap-in-tests` and `allow-expect-in-tests`).
 
 ## 13. Command line
 
 ```
-parm build RECIPE -o OUT [--target NAME] [--offline] [--base DIR]
-parm check RECIPE [--base DIR]
+parm build RECIPE -o OUT [--target NAME] [--offline] [--base DIR] [--no-snippet]
+parm check RECIPE [--base DIR] [--no-snippet]
 parm schema
 parm cache path
 parm cache gc [--older-than DAYS]
@@ -1075,7 +1094,8 @@ parm cache verify
 
 `RECIPE` may be `-` for stdin, so an encrypted recipe can be piped from
 `sops decrypt`. Relative paths start at the recipe's folder, or at the current
-folder for stdin. `--base DIR` sets that folder explicitly.
+folder for stdin. `--base DIR` sets that folder explicitly. Add `--no-snippet` there, so errors do not show the decrypted
+lines (see [12](#12-errors)).
 
 ## 14. Security summary
 
@@ -1308,6 +1328,7 @@ Answers so far. Any of them can be reopened.
 | M1  | `sha256` per source               | Required on `url`, optional on `path`, `github` and `github_file`, refused on inline sources.                                                                                 |
 | M1  | Versioning                        | Stays 1. serde-versioning deferred (see [18.4](#184-format-versions)).                                                                                                      |
 | M1  | Parsed newtypes                   | Paths, `Commit`, `Base64` and `ByteSize` are nnn newtypes with a parsing function (nnn 1.4). `Sha256` stays plain: it is made by hashing too, and `unsafe` is forbidden. |
+| M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
 The brief asked for hooks declared with the full source model, `with`
 parameters, and `require` of declared modules. N4 drops modules and
