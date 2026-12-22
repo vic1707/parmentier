@@ -1546,4 +1546,61 @@ parameters, and `require` of declared modules. N4 drops modules and
 
 ## 20. Open questions
 
-None left for M2. New questions are added here as they come up.
+These are for M3. Each has a suggestion: delete "Suggestion:" to agree, or
+write your own answer.
+
+**M1. Is a lockfile still worth it?** Renovate already pins every version and
+hash in the recipe, so the lock is not needed to update anything. It would still
+save the work an online build does again each time: the GitHub API calls that
+resolve an asset's name and digest, and the checks of `github_file` and
+`github_tree` against their commit. Those calls are what hit the
+60-an-hour limit without `GITHUB_TOKEN`. With a lock, `--offline` works for
+every source.
+Suggestion: a lock that records only what the recipe does not pin: each
+asset's resolved name, URL and digest, and each checked file's git blob. No
+`latest` or version ranges: Renovate stays the way to update. `parm lock`
+writes it, and `build` refreshes it when the recipe has changed, rather than
+stopping with "run parm lock". `build --locked` stops instead, for CI.
+
+**M2. Where does the lock go, in what format?** `parmentier.lock` beside the
+recipe breaks when one folder holds several recipes, like
+`homelab/devices/wiis`.
+Suggestion: the recipe's name plus `.lock`, such as `settings.yml.lock`, in
+JSON with sorted keys, since only parmentier writes it.
+
+**M3. Several targets on one card.** The Switch recipe's `sd`, `mk8`, `bdsp`,
+`smo` and `age` all go on the same card. `build` gives each its own folder.
+Suggestion: `sync --to CARD` takes the targets to put on the card, all of them
+by default, or those named with `--target`, which may be repeated. They are
+merged into one tree. Two targets writing one path is an error, whatever their
+`collisions`. The manifest records each file's target and package. `build`
+keeps one folder per target.
+
+**M4. A card that has never been synced.** It has no manifest, so parmentier
+owns none of its files.
+Suggestion: a file already on the card that is identical to the tree's is
+adopted without a word. A different one is a conflict, unless `--adopt` is
+given. Nothing else on the card is touched.
+
+**M5. Files the console changes.** Some files are meant to be edited on the
+console after the first copy, such as a homebrew's settings. Each sync would
+report them as conflicts.
+Suggestion: a package key `sync: once`. Its files are written when missing and
+never replaced or removed afterwards. The default, `sync: always`, follows
+[18.2](#182-sync).
+
+**M6. What `sync` prints and asks.** Suggestion: it prints the changes by
+package ("sphaira 1.1.4 → 1.1.5: 2 files replaced", using `x-version` when a
+package has one), then makes them, without asking. `--dry-run` only prints
+them. Conflicts stop the sync before anything is written.
+
+**M7. macOS and FAT.** Your Switch notes say a copy from macOS leaves `._`
+files and sets the archive bit on folders, which hekate then has to fix.
+Suggestion: `sync` writes with plain file calls, which create no `._` files.
+On a `fat32` target, it clears the archive bit of the folders it makes, if
+macOS lets a user do that (`chflags noarch`). That needs a test on your card
+first, so it would come last.
+
+**M8. Zip and FAT32 images.** Nothing uses them yet.
+Suggestion: leave them out of M3 until a recipe needs them. M3 is the lock,
+then `sync`.
