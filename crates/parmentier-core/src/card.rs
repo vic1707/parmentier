@@ -448,9 +448,17 @@ impl Manifest {
     }
 
     /// Writes the manifest, through a temporary file renamed over the old.
-    fn write(&self, card: &Path) -> Result<()> {
+    /// On `fat`, without macOS's `._` files.
+    fn write(&self, card: &Path, fat: bool) -> Result<()> {
         let folder = card.join(FOLDER);
-        fs::create_dir_all(&folder).map_err(|error| write(&folder, error))?;
+        let drop = |path: &Path| match fat {
+            true => sys::drop_apple_double(path).map_err(|error| write(path, error)),
+            false => Ok(()),
+        };
+        if !folder.is_dir() {
+            fs::create_dir(&folder).map_err(|error| write(&folder, error))?;
+            drop(&folder)?;
+        }
         let path = Self::path(card);
         let mut text = serde_json::to_string_pretty(self)
             .map_err(|error| ErrorKind::Card(error.to_string()))?;
@@ -469,6 +477,7 @@ impl Manifest {
             .map_err(|error| write(&path, error))?;
         file.persist(&path)
             .map_err(|error| write(&path, error.error))?;
+        drop(&path)?;
         sys::sync_dir(&folder).map_err(|error| write(&folder, error))
     }
 }
@@ -879,7 +888,7 @@ impl Comparison {
         for folder in self.tree.folders() {
             let on_card = folder.path.under(&self.card);
             match fs::create_dir(&on_card) {
-                Ok(()) => {}
+                Ok(()) => self.drop_apple_double(&on_card)?,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(write(&on_card, error)),
             }
@@ -964,7 +973,7 @@ impl Comparison {
                 .collect(),
             files: records,
         };
-        manifest.write(&self.card)?;
+        manifest.write(&self.card, self.profile.is_fat())?;
         Ok(totals)
     }
 
@@ -1016,6 +1025,15 @@ impl Comparison {
         Ok(())
     }
 
+    /// Removes the `._` file macOS writes beside what a sync wrote, on FAT
+    /// and exFAT.
+    fn drop_apple_double(&self, path: &Path) -> Result<()> {
+        if self.profile.is_fat() {
+            sys::drop_apple_double(path).map_err(|error| write(path, error))?;
+        }
+        Ok(())
+    }
+
     /// Writes the recipe's file over the card's, through a temporary file in
     /// its folder, and gives what the card then holds.
     fn write_file(&mut self, path: &TreePath, wanted: &Wanted) -> Result<CardFile> {
@@ -1040,6 +1058,7 @@ impl Comparison {
         }
         file.persist(&on_card)
             .map_err(|error| write(&on_card, error.error))?;
+        self.drop_apple_double(&on_card)?;
         let metadata = fs::metadata(&on_card).map_err(|error| read(&on_card, error))?;
         Ok(CardFile {
             sha256: wanted.sha256,

@@ -299,6 +299,7 @@ targets:
         ("keep/extra.txt", "e"),
         ("Nintendo/save.dat", "s"),
         ("._a.txt", "macOS"),
+        ("._other.txt", "macOS"),
     ] {
         fs::create_dir_all(card.join(path).parent().unwrap()).unwrap();
         fs::write(card.join(path), text).unwrap();
@@ -337,11 +338,17 @@ targets:
         "a.txt",
         "keep/a.txt",
         "Nintendo/save.dat",
-        "._a.txt",
+        "._other.txt",
         ".parmentier/manifest.json",
     ] {
         assert!(card.join(kept).exists(), "{kept}");
     }
+    // Beside a file the sync wrote, macOS's attributes go with the old file.
+    assert_eq!(
+        card.join("._a.txt").exists(),
+        !cfg!(target_os = "macos"),
+        "._a.txt"
+    );
     let again = card::compare(&recipe, &card, &options, look).unwrap();
     assert!(again.untracked().is_empty());
 }
