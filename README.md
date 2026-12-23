@@ -144,10 +144,13 @@ a change in the recipe:
 - **Changed on the card only,** such as a config a homebrew rewrote: kept,
   and said.
 - **Changed on both,** or dropped by the recipe and changed on the card, or
-  another file where the recipe places one: a conflict. `sync` stops before
-  writing anything. `--take recipe` or `--take card` settles every conflict,
-  `--take recipe:/path` or `--take card:/path` one. A file kept for the card
-  is not reported again until the recipe changes it.
+  another file where the recipe places one: a conflict. `sync` leaves it as
+  the card has it, says so, and syncs the rest. `--take recipe:/path` takes
+  the recipe's for one file, `--take recipe` for every conflict.
+
+A file kept for the card is not reported again until the recipe changes it.
+`sync --force` takes back every file the card holds otherwise, kept before or
+in conflict: each file of the tree then ends as the recipe's.
 
 A card never synced has no manifest: its files identical to the recipe's are
 in place, and the first sync records them; different ones are conflicts. A card built with `parm build` and
