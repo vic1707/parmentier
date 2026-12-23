@@ -1441,30 +1441,62 @@ Two changes from the notes above:
 
 ### 18.2 `sync`
 
-`parm sync RECIPE --to CARD` updates an existing card in place. The card
-holds an ownership manifest, `.parmentier/manifest.json`. It lists each file the
-last build placed, with its hash and its owning package, plus the recipe's
-identity.
+Built in M3, as `parm diff` and `parm sync`, in `card.rs` (core) and
+`card.rs` (CLI). The decision log's M3 rows say what was agreed; this is how.
 
-1. Build the new tree, as far as validate.
-2. Compare it with the manifest and the card:
-   - A file in the new tree and not on the card is added.
-   - A file the manifest owns and the new tree changes is replaced. If the user
-     changed it since (its hash differs from the manifest's), it is a
-     conflict. It is kept unless `--force` is given.
-   - A file the manifest owns and the new tree drops is removed.
-   - A file on the card that the manifest does not own is never touched. If the
-     new tree wants its path, that is a conflict, unless `--adopt` is given.
-3. Write new files under temporary names in their folder, then rename them.
-   Remove dropped files last. Write the manifest last, by rename.
+**The manifest.** `.parmentier/manifest.json` at the card's root, written by
+each sync, last, through a temporary file renamed over the old one. JSON,
+keys sorted:
 
-A card cannot be updated atomically. A sync that stops halfway leaves the old
-manifest. The next sync sees the half-written files as user changes and
-reports them, so nothing is lost silently. Per-package ownership lets `sync`
-report changes by package: "sphaira 1.1.4 → 1.1.5: 2 files replaced".
+```json
+{
+  "parmentier": 1,
+  "target": "sd",
+  "identity": "…",
+  "packages": { "ctgp-dx": { "part": "mk8" }, "hekate": { "version": "6.5.6" } },
+  "folders": { "/bootloader": "hekate" },
+  "files": {
+    "/bootloader/hekate_ipl.ini": {
+      "package": "hekate", "sha256": "…", "mode": 420,
+      "size": 20, "modified": 1798022916132289291,
+      "kept": { "changed": "…" }
+    }
+  }
+}
+```
 
-Before writing `sync`, look at rsync-like crates for the diff and the
-transfer (licenses: permissive only, see [16](#16-licenses-of-dependencies)).
+`sha256` and `mode` are the recipe's file. `kept` is the card's own version a
+sync kept instead (`"removed"`, or `{"changed": sha256}`). `size` and
+`modified` (nanoseconds since 1970) are the card's file as the sync left it.
+
+**Comparing.** `compare` builds the target's tree as `build` does, without
+writing it, then looks at every path of the tree or of the manifest, and only
+those: other files on the card are never read. For each, the recipe's file
+now (T), the manifest's (M, and what the card held, M′) and the card's (C):
+
+| T    | M    | C                      | State                    |
+|------|------|------------------------|--------------------------|
+| some | none | none                   | added                    |
+| some | none | = T                    | adopted                  |
+| some | none | other                  | conflict: another file   |
+| none | some | none                   | nothing                  |
+| none | some | = M                    | removed                  |
+| none | some | other                  | conflict: dropped, changed on the card |
+| = M  | some | = M′                   | nothing                  |
+| = M  | some | other                  | kept (changed or removed on the card) |
+| ≠ M  | some | = M                    | replaced                 |
+| ≠ M  | some | = T                    | nothing                  |
+| ≠ M  | some | other                  | conflict: both changed   |
+
+Modes count on POSIX only. A card file whose size and time match the
+manifest's is taken to be M′ without being read; `--verify` reads it anyway.
+
+**Syncing.** Folders first. Each file is written to a temporary file in its
+folder, synced, then renamed over the old one. Removals next, then the
+folders the recipe dropped, when empty. The manifest last. A sync that stops
+halfway leaves the old manifest: the next one sees the files it wrote as
+changed on the card, and either finds them equal to the recipe's or reports
+them.
 
 ### 18.3 Output formats
 
@@ -1568,6 +1600,7 @@ Answers so far. Any of them can be reopened.
 | M3  | What `sync` prints                | The changes by package ("sphaira 1.1.4 → 1.1.5: 2 files replaced", with `x-version`), then it makes them without asking. `-q` prints only the totals, `-v` every file. `--dry-run` only prints. |
 | M3  | An asset without a digest         | Not asked, decided while building the lock: a release asset GitHub states no SHA-256 for, with none in the recipe, is locked with the SHA-256 of its first download, and a notice says so. Without a lock, it still needs a `sha256` in the recipe. Open to change. |
 | M3  | Parts, as built                   | Not asked, decided while building parts. A part's packages come after the target's own and its Generators'. Package names differ across the whole target, parts included, so `parm update NAME` and hooks name one package. Two parts placing the same file (same bytes and mode) is fine, as with `collisions: error`. `tree:owner(p)` gives the package's name, without its part. |
+| M3  | Sync, as built                    | Not asked, decided while building `sync`. `build` writes no manifest: a card built and copied by hand is a card never synced. A card file whose size and time are those the last sync recorded is not read again, as rsync does; `--verify` reads all. A file kept for the card that the recipe then drops is a conflict, since the card's version is not the recipe's. `--target` defaults to the card's own target. `diff` never writes the lock; `sync` does, unless `--dry-run`. `x-version` is read as text or a number. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 

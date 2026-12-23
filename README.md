@@ -12,6 +12,8 @@ The project, its crates and its files are named `parmentier`. Its command is
 parm build sd.yaml -o out/        # builds every target, one folder each
 parm build sd.yaml -o card/ --target sd
 parm check sd.yaml                # no download: lists what goes where
+parm diff sd.yaml /Volumes/SD     # what a sync would change on the card
+parm sync sd.yaml /Volumes/SD     # updates the card in place
 ```
 
 ## Build from a checkout
@@ -126,6 +128,43 @@ A build then asks GitHub nothing, and `--offline` works for every source.
 A release asset GitHub states no SHA-256 for, with none in the recipe, is
 locked with the SHA-256 of its first download. Inline files are never written
 to the lock.
+
+## Cards
+
+`parm sync RECIPE CARD` updates a card in place: a mounted SD card, or any
+folder. It writes the recipe's files the card lacks or holds an older version
+of, and removes those the recipe dropped. It never touches a file the recipe
+did not place.
+
+The card keeps `.parmentier/manifest.json`, what the last sync placed. With
+it, each file is compared three ways, so a change on the card is told from
+a change in the recipe:
+
+- **Changed in the recipe only:** replaced.
+- **Changed on the card only,** such as a config a homebrew rewrote: kept,
+  and said.
+- **Changed on both,** or dropped by the recipe and changed on the card, or
+  another file where the recipe places one: a conflict. `sync` stops before
+  writing anything. `--take recipe` or `--take card` settles every conflict,
+  `--take recipe:/path` or `--take card:/path` one. A file kept for the card
+  is not reported again until the recipe changes it.
+
+A card never synced has no manifest: its files identical to the recipe's are
+adopted, and different ones are conflicts. A card built with `parm build` and
+copied by hand is one.
+
+`parm diff RECIPE CARD` lists every change, file by file; `--content` shows
+how text files differ. `sync` prints them by package, with the package's
+`x-version`: "sd › hekate 6.5.5 → 6.5.6: 1 replaced". `-q` prints the totals
+only, `-v` every file, and `--dry-run` writes nothing.
+
+A file whose size and time are as the last sync left them is not read again;
+`--verify` reads every one. `--target` names the target the card holds; by
+default, it is the one the card was synced from, or the recipe's only one.
+
+parmentier does nothing on its own to a card: no cleaning macOS's `._*` and
+`.DS_Store` files, no clearing the archive bit. A folder the recipe dropped
+is removed only once empty.
 
 ## Progress
 
