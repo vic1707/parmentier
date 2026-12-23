@@ -181,9 +181,28 @@ A file whose size and time are as the last sync left them is not read again;
 `--verify` reads every one. `--target` names the target the card holds; by
 default, it is the one the card was synced from, or the recipe's only one.
 
+The card's other files, those the recipe does not place and no sync
+recorded, are never touched unless you ask. `diff --untracked` lists them,
+grouped by folder like the rest; `sync --prune` removes them, then the
+folders that leaves empty, so the card holds the recipe's tree and nothing
+else. A target's `ignore` keeps what is not the recipe's business out of
+both, such as what the device writes on its card itself. Its globs start at
+the card's root, and match whatever the case on FAT32 and exFAT; one that
+matches a folder covers everything in it, which is then not even read:
+
+```yaml
+targets:
+  sd:
+    profile: fat32
+    ignore: [/Nintendo, /emuMMC, /.Spotlight-V100, /.fseventsd, /**/._*]
+```
+
+A folder the card refuses to show, such as macOS's `.Spotlight-V100`, stops
+`--untracked` until `ignore` names it.
+
 parmentier does nothing on its own to a card: no cleaning macOS's `._*` and
-`.DS_Store` files, no clearing the archive bit. A folder the recipe dropped
-is removed only once empty.
+`.DS_Store` files unless `--prune` is asked, no clearing the archive bit. A
+folder the recipe dropped is removed only once empty.
 
 ## Progress
 
