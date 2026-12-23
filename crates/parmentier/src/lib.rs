@@ -31,7 +31,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use parmentier_core::{
     Cache, Download, LOCK_FILE, Lock, LockFile, Locked, Network, Observer, Options, Recipe,
     Refresh, Transport,
-    card::{Comparison, Take},
+    card::{Comparison, Look, Take},
     generator::Generators,
     plan::Plan,
     schema::json_schema_with,
@@ -154,6 +154,11 @@ enum Command {
         /// Shows how each changed text file differs, the card's first.
         #[arg(long)]
         content: bool,
+        /// Also lists the card's files and empty folders that the recipe does
+        /// not place, no sync recorded, and the target's `ignore` does not
+        /// cover.
+        #[arg(long)]
+        untracked: bool,
         #[command(flatten)]
         levels: Levels,
         #[command(flatten)]
@@ -175,6 +180,11 @@ enum Command {
         /// Prints what would change, and changes nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Also removes what `diff --untracked` lists, and the folders that
+        /// leaves empty: the card then holds the recipe's tree and what the
+        /// target's `ignore` covers, nothing else.
+        #[arg(long)]
+        prune: bool,
         #[command(flatten)]
         levels: Levels,
         #[command(flatten)]
@@ -524,6 +534,7 @@ impl Cli {
         path: &Path,
         card: &Path,
         args: &CardArgs,
+        untracked: bool,
         save_lock: bool,
     ) -> Result<Compared> {
         let (source, base) = read_recipe(path, args.base.clone(), snippets)?;
@@ -544,7 +555,11 @@ impl Cli {
             observer: &printer,
             lock: locking.lock(),
         };
-        let comparison = parmentier_core::card::compare(&recipe, card, &options, args.verify)
+        let look = Look {
+            verify: args.verify,
+            untracked,
+        };
+        let comparison = parmentier_core::card::compare(&recipe, card, &options, look)
             .map_err(|error| source.explain(error))?;
         if save_lock {
             locking.save(comparison.locked().clone(), false)?;
@@ -594,27 +609,41 @@ impl Cli {
                 recipe,
                 card,
                 content,
+                untracked,
                 levels,
                 card_args,
             } => {
-                let mut compared =
-                    Self::compare::<G>(!self.no_snippet, &recipe, &card, &card_args, false)?;
-                card::print(&mut compared.comparison, levels.detail(content))
+                let mut compared = Self::compare::<G>(
+                    !self.no_snippet,
+                    &recipe,
+                    &card,
+                    &card_args,
+                    untracked,
+                    false,
+                )?;
+                card::print(&mut compared.comparison, levels.detail(content), false)
             }
             Command::Sync {
                 recipe,
                 card,
                 take,
                 dry_run,
+                prune,
                 levels,
                 card_args,
             } => {
-                let mut compared =
-                    Self::compare::<G>(!self.no_snippet, &recipe, &card, &card_args, !dry_run)?;
+                let mut compared = Self::compare::<G>(
+                    !self.no_snippet,
+                    &recipe,
+                    &card,
+                    &card_args,
+                    prune,
+                    !dry_run,
+                )?;
                 for take in &take {
                     compared.comparison.settle(take)?;
                 }
-                card::print(&mut compared.comparison, levels.detail(false))?;
+                card::print(&mut compared.comparison, levels.detail(false), prune)?;
                 let conflicts = compared.comparison.totals().conflicts;
                 if conflicts > 0 {
                     bail!("the card is unchanged: settle the conflicts first");
@@ -625,7 +654,7 @@ impl Cli {
                 }
                 let printer = Printer::new();
                 let Compared { comparison, _cache } = compared;
-                comparison.sync(&printer)?;
+                comparison.sync(&printer, prune)?;
                 eprintln!("synced {}", card.display());
                 Ok(())
             }

@@ -206,6 +206,37 @@ pub struct RelativePath(TreePath);
 )]
 pub struct DirPath(TreePath);
 
+/// Compiles a [`CardGlob`]: `*` stays within a folder, and the case counts
+/// unless `fold`.
+pub(crate) fn card_glob(text: &str, fold: bool) -> Option<globset::Glob> {
+    globset::GlobBuilder::new(text)
+        .literal_separator(true)
+        .case_insensitive(fold)
+        .build()
+        .ok()
+}
+
+fn is_card_glob(text: &str) -> bool {
+    text.len() > 1
+        && text.starts_with('/')
+        && !text.contains('\\')
+        && card_glob(text, false).is_some()
+}
+
+/// A glob over the card's paths, from its root, such as `/Nintendo` or
+/// `/**/._*`. `*` stays within a folder; `**` crosses folders. A glob that
+/// matches a folder covers everything in it.
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom, Deref),
+    validators(
+        predicate(with = |text: &String| is_card_glob(text), error_name = NotACardGlob)
+            => "a card glob starts at the card's root, such as /Nintendo or /**/._*",
+    ),
+    attrs(schemars(extend("pattern" = "^/[^\\\\]+$"))),
+)]
+pub struct CardGlob(String);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -187,6 +187,29 @@ targets:
 }
 
 #[test]
+fn ignore_takes_globs_from_the_card_s_root_on_targets_only() {
+    let parse = |target: &str| {
+        Recipe::parse(&format!(
+            "parmentier: 1\ntargets:\n  sd:\n    profile: fat32\n{target}    packages: {{a: {{inline: a, to: /a}}}}\n"
+        ))
+    };
+    let recipe = parse("    ignore: [/Nintendo, /**/._*]\n").unwrap();
+    let ignore: Vec<&str> = recipe.targets[0]
+        .value
+        .ignore
+        .iter()
+        .map(|glob| glob.as_str())
+        .collect();
+    assert_eq!(ignore, ["/Nintendo", "/**/._*"]);
+    let error = parse("    ignore: [Nintendo]\n").unwrap_err().to_string();
+    assert!(error.contains("starts at the card's root"), "{error}");
+    let error = parse("    parts: {p: {ignore: [/x], packages: {b: {inline: b, to: /b}}}}\n")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown key `ignore`"), "{error}");
+}
+
+#[test]
 fn x_keys_are_the_recipes_targets_and_packages_own() {
     let recipe = Recipe::parse(
         "parmentier: 1

@@ -270,7 +270,7 @@ fn errors_inside_apps_keep_their_line() {
     .unwrap_err();
     assert_eq!(
         error,
-        "line 7: unknown key `appz`: a target takes profile, collisions, packages, parts, apps, motd, joined; your own keys start with x-"
+        "line 7: unknown key `appz`: a target takes profile, collisions, packages, parts, ignore, apps, motd, joined; your own keys start with x-"
     );
     // A part takes the Generators' keys, and names its packages.
     let error = build(

@@ -337,6 +337,11 @@ pub struct Target<G = ()> {
     /// target's own, such as the files of one game.
     #[schemars(transform = not_null, with = "Option<Entries<Name, PartSchema<G>>>")]
     pub parts: Option<Entries<Name, Part>>,
+    /// What `parm diff --untracked` and `parm sync --prune` leave out among
+    /// the card's files the recipe does not place, such as what the device
+    /// writes there itself: `/Nintendo`, `/**/._*`.
+    #[schemars(default)]
+    pub ignore: Vec<path::CardGlob>,
     #[schemars(skip)]
     _generators: PhantomData<fn() -> G>,
 }
@@ -385,6 +390,7 @@ impl<G> Target<G> {
             packages: self.packages,
             generated: self.generated,
             parts: self.parts,
+            ignore: self.ignore,
             _generators: PhantomData,
         }
     }
@@ -425,7 +431,7 @@ pub trait Holder {
 
 impl<G> Holder for Target<G> {
     const WHAT: &'static str = "target";
-    const KEYS: &'static [&'static str] = &["profile", "collisions", "packages", "parts"];
+    const KEYS: &'static [&'static str] = &["profile", "collisions", "packages", "parts", "ignore"];
     const PLACING: &'static [&'static str] = &["packages", "parts"];
 }
 
@@ -442,6 +448,7 @@ struct Keys {
     packages: Option<Entries<Name, Package>>,
     generated: Vec<Generated>,
     parts: Option<Entries<Name, Part>>,
+    ignore: Option<Vec<path::CardGlob>>,
 }
 
 impl<'de, G: Generators> Deserialize<'de> for Target<G> {
@@ -455,6 +462,7 @@ impl<'de, G: Generators> Deserialize<'de> for Target<G> {
             packages: keys.packages,
             generated: keys.generated,
             parts: keys.parts,
+            ignore: keys.ignore.unwrap_or_default(),
             _generators: PhantomData,
         })
     }
@@ -499,12 +507,14 @@ impl<'de, G: Generators, H: Holder> Visitor<'de> for HolderVisitor<G, H> {
             packages: None,
             generated: Vec::new(),
             parts: None,
+            ignore: None,
         };
         while let Some(key) = map.next_key::<Spanned<HolderKey<G, H>>>()? {
             match key.value.0.as_str() {
                 "profile" => keys.profile = Some(map.next_value()?),
                 "collisions" => keys.collisions = Some(map.next_value()?),
                 "packages" => keys.packages = Some(map.next_value()?),
+                "ignore" => keys.ignore = Some(map.next_value()?),
                 "parts" => {
                     let seed = EntriesSeed(PhantomData, PartSeed::<G>(PhantomData));
                     keys.parts = Some(map.next_value_seed(seed)?);

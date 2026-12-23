@@ -47,11 +47,15 @@ impl Profile {
     /// The key under which two paths are the same file: in NFC and ignoring
     /// case on FAT, byte for byte on POSIX.
     pub fn fold(self, path: &TreePath) -> String {
-        let text = path.to_string();
+        self.fold_text(&path.to_string())
+    }
+
+    /// [`Self::fold`] for a path a card spells, which may be no tree path.
+    pub(crate) fn fold_text(self, text: &str) -> String {
         if self.is_fat() {
             text.nfc().collect::<String>().to_lowercase()
         } else {
-            text
+            text.to_owned()
         }
     }
 

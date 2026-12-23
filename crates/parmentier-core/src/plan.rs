@@ -20,7 +20,7 @@ use crate::{
         hook::Hook,
         op::{Extract, Folder},
         package::{self, Archive, Main, Package, Source},
-        path::{DirPath, FilePath, RelativePath, TreePath},
+        path::{CardGlob, DirPath, FilePath, RelativePath, TreePath},
         source::{ArchivePath, DriveId, GithubAsset, GithubFile, GithubTree, HttpsUrl, LocalPath},
     },
     sys,
@@ -84,6 +84,8 @@ pub struct TargetPlan {
     pub name: Name,
     pub profile: Profile,
     pub packages: Vec<PackagePlan>,
+    /// The card files a comparison leaves out.
+    pub ignore: Vec<CardGlob>,
 }
 
 #[derive(Clone, Debug)]
@@ -273,6 +275,7 @@ pub fn plan<G>(recipe: &Recipe<G>, base: &Path, only: Option<&str>) -> Result<Pl
             name: target.key.clone(),
             profile,
             packages,
+            ignore: target.value.ignore.clone(),
         });
     }
     Ok(Plan {

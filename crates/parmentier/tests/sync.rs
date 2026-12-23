@@ -148,3 +148,59 @@ sd: 1 outdated, 1 kept as on the card
     assert!(!ok);
     assert!(err.contains("\"both\" is not recipe or card"), "{err}");
 }
+
+#[test]
+fn prune_removes_what_diff_untracked_lists() {
+    let work = TempDir::new().unwrap();
+    let dir = work.path();
+    fs::create_dir(dir.join("card")).unwrap();
+    fs::write(
+        dir.join("r.yml"),
+        "parmentier: 1
+targets:
+  sd:
+    profile: fat32
+    ignore: [/Nintendo]
+    packages:
+      hekate: {inline: hekate, to: /payload.bin}
+",
+    )
+    .unwrap();
+    for (path, text) in [
+        ("card/emuMMC/a", "a"),
+        ("card/emuMMC/b", "b"),
+        ("card/old.nro", "old"),
+        ("card/Nintendo/save", "save"),
+    ] {
+        fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        fs::write(dir.join(path), text).unwrap();
+    }
+
+    let (ok, out, _) = parm(dir, &["diff", "r.yml", "card", "--untracked"]);
+    assert!(ok);
+    assert_eq!(
+        out,
+        "sd › hekate: missing (1 file)
+untracked:
+  /emuMMC/ (2 files)
+  /old.nro
+sd: 1 missing, 3 untracked
+"
+    );
+    let (ok, out, _) = parm(dir, &["diff", "r.yml", "card"]);
+    assert!(ok);
+    assert_eq!(out, "sd › hekate: missing (1 file)\nsd: 1 missing\n");
+
+    let (ok, out, _) = parm(dir, &["sync", "r.yml", "card", "--prune", "--dry-run"]);
+    assert!(ok);
+    assert!(out.contains("untracked, which --prune removes:"), "{out}");
+    assert!(dir.join("card/old.nro").exists());
+    let (ok, _, err) = parm(dir, &["sync", "r.yml", "card", "--prune", "-q"]);
+    assert!(ok, "{err}");
+    assert!(!dir.join("card/emuMMC").exists());
+    assert!(!dir.join("card/old.nro").exists());
+    assert!(dir.join("card/Nintendo/save").exists());
+    let (ok, out, _) = parm(dir, &["diff", "r.yml", "card", "--untracked"]);
+    assert!(ok);
+    assert_eq!(out, "sd: the card holds the recipe's tree\n");
+}

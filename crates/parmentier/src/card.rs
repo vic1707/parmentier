@@ -42,9 +42,10 @@ pub(crate) enum Detail {
     Files { content: bool },
 }
 
-/// Prints what a sync does to the card, by package, then the conflicts not
-/// settled and the totals.
-pub(crate) fn print(comparison: &mut Comparison, detail: Detail) -> Result<()> {
+/// Prints what a sync does to the card, by package, then the untracked
+/// files, which a sync removes when `pruning`, the conflicts not settled and
+/// the totals.
+pub(crate) fn print(comparison: &mut Comparison, detail: Detail, pruning: bool) -> Result<()> {
     let target = comparison.target().clone();
     let owners = comparison.owners().to_vec();
     let files = comparison.files().to_vec();
@@ -54,15 +55,22 @@ pub(crate) fn print(comparison: &mut Comparison, detail: Detail) -> Result<()> {
         Detail::Files { content } => (Some(false), content),
     };
     if let Some(short) = short {
-        let listed: Vec<Listed<'_>> = files
+        let mut listed: Vec<Listed<'_>> = files
             .iter()
             .map(|file| Listed {
                 path: file.path.to_string(),
-                owner: &file.owner,
+                owner: Some(&file.owner),
                 kind: file.change().map(|_| kind(file)),
                 alone: content && shows_content(file),
             })
             .collect();
+        listed.extend(comparison.untracked().iter().map(|entry| Listed {
+            path: entry.path.clone(),
+            owner: None,
+            kind: Some(Kind::new("", "")),
+            // An empty folder is no file to count in its parent's.
+            alone: entry.folder,
+        }));
         for owner in &owners {
             let changed: Vec<&FileState> = files
                 .iter()
@@ -90,15 +98,7 @@ pub(crate) fn print(comparison: &mut Comparison, detail: Detail) -> Result<()> {
             if whole {
                 continue;
             }
-            let lines = if short {
-                shorten(&listed, owner)
-            } else {
-                listed
-                    .iter()
-                    .filter(|file| file.owner == owner)
-                    .filter_map(|file| file.kind.clone().map(|kind| file.line(kind)))
-                    .collect()
-            };
+            let lines = lines(&listed, Some(owner), short);
             let by_path: BTreeMap<String, &FileState> = changed
                 .iter()
                 .map(|file| (file.path.to_string(), *file))
@@ -111,6 +111,20 @@ pub(crate) fn print(comparison: &mut Comparison, detail: Detail) -> Result<()> {
                 {
                     print_content(comparison, file)?;
                 }
+            }
+        }
+        let untracked = lines(&listed, None, short);
+        if !untracked.is_empty() {
+            println!(
+                "untracked{}:",
+                if pruning {
+                    ", which --prune removes"
+                } else {
+                    ""
+                }
+            );
+            for line in untracked {
+                println!("  {line}");
             }
         }
     }
@@ -184,6 +198,7 @@ fn counts(totals: &Totals) -> String {
         (totals.removed, format!("{} dropped", totals.removed)),
         (totals.kept, format!("{} kept as on the card", totals.kept)),
         (totals.adopted, format!("{} in place", totals.adopted)),
+        (totals.untracked, format!("{} untracked", totals.untracked)),
         (totals.conflicts, conflicts),
     ];
     parts
@@ -249,7 +264,8 @@ fn kind(file: &FileState) -> Kind {
 /// A file as a listing sees it.
 struct Listed<'a> {
     path: String,
-    owner: &'a Owner,
+    /// The package placing it, or none for an untracked file.
+    owner: Option<&'a Owner>,
     /// None when a sync leaves the file as it is.
     kind: Option<Kind>,
     /// Shown on a line of its own, never in a folder's.
@@ -274,13 +290,17 @@ struct Line {
     kind: Kind,
 }
 
-/// `missing /a.txt`, or `missing /atmosphere/ (12 files)`.
+/// `missing /a.txt`, or `missing /atmosphere/ (12 files)`; an untracked
+/// file has no verb.
 impl std::fmt::Display for Line {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Kind { verb, note } = &self.kind;
+        if !verb.is_empty() {
+            write!(formatter, "{verb} ")?;
+        }
         match self.files {
-            None => write!(formatter, "{verb} {}{note}", self.path),
-            Some(files) => write!(formatter, "{verb} {}/ ({files} files){note}", self.path),
+            None => write!(formatter, "{}{note}", self.path),
+            Some(files) => write!(formatter, "{}/ ({files} files){note}", self.path),
         }
     }
 }
@@ -289,7 +309,7 @@ impl std::fmt::Display for Line {
 enum Folder<'a> {
     /// One package's, all changed alike.
     One {
-        owner: &'a Owner,
+        owner: Option<&'a Owner>,
         kind: &'a Kind,
         files: usize,
     },
@@ -304,10 +324,24 @@ fn folders(path: &str) -> impl Iterator<Item = (&str, String)> {
         .map(move |(end, _)| (&path[..end], path[..end].to_lowercase()))
 }
 
-/// The lines under `owner`'s header: its changed files, a folder taking one
-/// line when it holds at least two files, all of them `owner`'s and changed
-/// alike. The outermost such folder is shown.
-fn shorten(listed: &[Listed<'_>], owner: &Owner) -> Vec<Line> {
+/// The lines under `owner`'s header, or the untracked files' for none:
+/// every file, or with `short`, [`shorten`]ed.
+fn lines(listed: &[Listed<'_>], owner: Option<&Owner>, short: bool) -> Vec<Line> {
+    if short {
+        return shorten(listed, owner);
+    }
+    listed
+        .iter()
+        .filter(|file| file.owner == owner)
+        .filter_map(|file| file.kind.clone().map(|kind| file.line(kind)))
+        .collect()
+}
+
+/// The lines under `owner`'s header, or the untracked files' for none: its
+/// changed files, a folder taking one line when it holds at least two files,
+/// all of them `owner`'s and changed alike. The outermost such folder is
+/// shown.
+fn shorten(listed: &[Listed<'_>], owner: Option<&Owner>) -> Vec<Line> {
     let mut summary: BTreeMap<String, Folder<'_>> = BTreeMap::new();
     for file in listed {
         for (_, key) in folders(&file.path) {
@@ -429,20 +463,23 @@ mod tests {
         }
     }
 
-    /// `files` as (path, owner, verb or none when unchanged, alone).
-    fn listed<'a>(files: &[(&str, &'a Owner, Option<&'static str>, bool)]) -> Vec<Listed<'a>> {
+    /// `files` as (path, owner or none when untracked, verb or none when
+    /// unchanged, alone).
+    fn listed<'a>(
+        files: &[(&str, Option<&'a Owner>, Option<&'static str>, bool)],
+    ) -> Vec<Listed<'a>> {
         files
             .iter()
             .map(|(path, owner, verb, alone)| Listed {
                 path: (*path).to_owned(),
-                owner,
+                owner: *owner,
                 kind: verb.map(|verb| Kind::new(verb, "")),
                 alone: *alone,
             })
             .collect()
     }
 
-    fn lines(listed: &[Listed<'_>], owner: &Owner) -> Vec<String> {
+    fn lines(listed: &[Listed<'_>], owner: Option<&Owner>) -> Vec<String> {
         shorten(listed, owner)
             .iter()
             .map(ToString::to_string)
@@ -455,40 +492,40 @@ mod tests {
         let files = listed(&[
             (
                 "/atmosphere/contents/01/exefs/main",
-                &a,
+                Some(&a),
                 Some("missing"),
                 false,
             ),
             (
                 "/atmosphere/contents/01/romfs/x",
-                &a,
+                Some(&a),
                 Some("missing"),
                 false,
             ),
             (
                 "/atmosphere/contents/02/romfs/y",
-                &b,
+                Some(&b),
                 Some("missing"),
                 false,
             ),
             (
                 "/atmosphere/contents/02/romfs/z",
-                &b,
+                Some(&b),
                 Some("missing"),
                 false,
             ),
-            ("/atmosphere/hbl.nsp", &b, Some("missing"), false),
-            ("/payload.bin", &a, Some("missing"), false),
+            ("/atmosphere/hbl.nsp", Some(&b), Some("missing"), false),
+            ("/payload.bin", Some(&a), Some("missing"), false),
         ]);
         assert_eq!(
-            lines(&files, &a),
+            lines(&files, Some(&a)),
             [
                 "missing /atmosphere/contents/01/ (2 files)",
                 "missing /payload.bin"
             ]
         );
         assert_eq!(
-            lines(&files, &b),
+            lines(&files, Some(&b)),
             [
                 "missing /atmosphere/contents/02/ (2 files)",
                 "missing /atmosphere/hbl.nsp"
@@ -500,14 +537,19 @@ mod tests {
     fn a_folder_changed_otherwise_lists_its_files() {
         let a = owner("a");
         let files = listed(&[
-            ("/bootloader/hekate_ipl.ini", &a, Some("outdated"), false),
-            ("/bootloader/res/icon.bmp", &a, Some("missing"), false),
-            ("/bootloader/res/logo.bmp", &a, Some("missing"), false),
-            ("/bootloader/sys/nyx.bin", &a, None, false),
-            ("/bootloader/sys/res.pak", &a, Some("missing"), false),
+            (
+                "/bootloader/hekate_ipl.ini",
+                Some(&a),
+                Some("outdated"),
+                false,
+            ),
+            ("/bootloader/res/icon.bmp", Some(&a), Some("missing"), false),
+            ("/bootloader/res/logo.bmp", Some(&a), Some("missing"), false),
+            ("/bootloader/sys/nyx.bin", Some(&a), None, false),
+            ("/bootloader/sys/res.pak", Some(&a), Some("missing"), false),
         ]);
         assert_eq!(
-            lines(&files, &a),
+            lines(&files, Some(&a)),
             [
                 "outdated /bootloader/hekate_ipl.ini",
                 "missing /bootloader/res/ (2 files)",
@@ -520,13 +562,13 @@ mod tests {
     fn a_file_alone_in_its_folder_or_shown_alone_keeps_its_line() {
         let a = owner("a");
         let files = listed(&[
-            ("/config/a/one.ini", &a, Some("outdated"), true),
-            ("/config/a/two.ini", &a, Some("outdated"), false),
-            ("/config/b/three.ini", &a, Some("outdated"), false),
-            ("/switch/x/x.nro", &a, Some("missing"), false),
+            ("/config/a/one.ini", Some(&a), Some("outdated"), true),
+            ("/config/a/two.ini", Some(&a), Some("outdated"), false),
+            ("/config/b/three.ini", Some(&a), Some("outdated"), false),
+            ("/switch/x/x.nro", Some(&a), Some("missing"), false),
         ]);
         assert_eq!(
-            lines(&files, &a),
+            lines(&files, Some(&a)),
             [
                 "outdated /config/a/one.ini",
                 "outdated /config/a/two.ini",
@@ -540,13 +582,29 @@ mod tests {
     fn folders_differing_in_case_are_one() {
         let (a, b) = (owner("a"), owner("b"));
         let files = listed(&[
-            ("/Atmosphere/a", &a, Some("missing"), false),
-            ("/Atmosphere/b", &a, Some("missing"), false),
-            ("/atmosphere/c", &b, Some("missing"), false),
+            ("/Atmosphere/a", Some(&a), Some("missing"), false),
+            ("/Atmosphere/b", Some(&a), Some("missing"), false),
+            ("/atmosphere/c", Some(&b), Some("missing"), false),
         ]);
         assert_eq!(
-            lines(&files, &a),
+            lines(&files, Some(&a)),
             ["missing /Atmosphere/a", "missing /Atmosphere/b"]
+        );
+    }
+
+    #[test]
+    fn untracked_files_group_by_folder_apart_from_the_recipe_s() {
+        let a = owner("a");
+        let files = listed(&[
+            ("/emuMMC/RAW1/a", None, Some(""), false),
+            ("/emuMMC/RAW1/b", None, Some(""), false),
+            ("/switch/a.nro", Some(&a), None, false),
+            ("/switch/old.nro", None, Some(""), false),
+            ("/switch/x/", None, Some(""), true),
+        ]);
+        assert_eq!(
+            lines(&files, None),
+            ["/emuMMC/ (2 files)", "/switch/old.nro", "/switch/x/"]
         );
     }
 }

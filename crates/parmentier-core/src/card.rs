@@ -6,7 +6,8 @@
 //! Each file is compared three ways: the tree the recipe builds now, the
 //! manifest (the last state the recipe and the card agreed on), and the card.
 //! Files the manifest does not own and the tree does not want are never
-//! read or touched.
+//! read, and touched only when asked: [`Look::untracked`] lists them, and
+//! [`Comparison::sync`] prunes them.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -23,7 +24,10 @@ use crate::{
     error::{ErrorKind, Result, read, write},
     hash::{Hashed, Sha256},
     profile::Profile,
-    recipe::{Name, Recipe, path::TreePath},
+    recipe::{
+        Name, Recipe,
+        path::{CardGlob, TreePath, card_glob},
+    },
     sys,
     tree::{Owner, Tree},
 };
@@ -232,6 +236,28 @@ impl FileState {
     }
 }
 
+/// How much of the card a comparison reads.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Look {
+    /// Reads every file of the tree or the manifest, even one whose size and
+    /// time say it is as the last sync left it.
+    pub verify: bool,
+    /// Walks the whole card for the files and folders neither the tree, the
+    /// manifest nor the target's `ignore` know.
+    pub untracked: bool,
+}
+
+/// A file or an empty folder on the card that the recipe does not place, no
+/// sync recorded, and the target's `ignore` does not cover.
+#[derive(Clone, Debug)]
+pub struct Untracked {
+    /// As the card spells it, from its root: `/a/b.txt`, or `/a/` for a
+    /// folder.
+    pub path: String,
+    pub folder: bool,
+    on_card: PathBuf,
+}
+
 /// How many files a sync changed, or would.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
@@ -243,6 +269,9 @@ pub struct Totals {
     pub kept: usize,
     pub adopted: usize,
     pub conflicts: usize,
+    /// Untracked files and empty folders, when looked for: a pruning sync
+    /// removes them.
+    pub untracked: usize,
 }
 
 /// A target's tree compared with a card.
@@ -260,18 +289,20 @@ pub struct Comparison {
     packages: BTreeMap<Name, PackageRecord>,
     old: Option<Manifest>,
     files: Vec<FileState>,
+    /// None when not looked for.
+    untracked: Option<Vec<Untracked>>,
     locked: Locked,
 }
 
 /// Builds the recipe's tree for the card at `card`, and compares the two.
 /// `options.target` names the target, or else the one the card was synced
-/// from, or else the recipe's only one. With `verify`, every file on the card
-/// is read, even one whose size and time say it is as the last sync left it.
+/// from, or else the recipe's only one. `look` says how much of the card is
+/// read.
 pub fn compare<G>(
     recipe: &Recipe<G>,
     card: &Path,
     options: &Options<'_>,
-    verify: bool,
+    look: Look,
 ) -> Result<Comparison> {
     let metadata = fs::metadata(card).map_err(|error| read(card, error))?;
     if !metadata.is_dir() {
@@ -355,10 +386,15 @@ pub fn compare<G>(
         packages,
         old,
         files: Vec::new(),
+        untracked: None,
         locked,
     };
-    comparison.files = comparison.states(&mut readers, verify)?;
+    comparison.files = comparison.states(&mut readers, look.verify)?;
     comparison.readers = readers;
+    if look.untracked {
+        options.observer.progress("looking for untracked files");
+        comparison.untracked = Some(comparison.walk(&plan.ignore)?);
+    }
     Ok(comparison)
 }
 
@@ -436,6 +472,41 @@ fn modified(metadata: &fs::Metadata) -> Option<u64> {
 
 impl Comparison {
     /// Each file of the tree or of the manifest, sorted by path.
+    /// The card's files and empty folders that neither the tree, the manifest
+    /// nor `ignore` know, in the card's order of names.
+    fn walk(&self, ignore: &[CardGlob]) -> Result<Vec<Untracked>> {
+        let fold = self.profile.is_fat();
+        let mut globs = globset::GlobSetBuilder::new();
+        for glob in ignore {
+            // Checked when read, so it compiles.
+            if let Some(glob) = card_glob(glob, fold) {
+                globs.add(glob);
+            }
+        }
+        let globs = globs
+            .build()
+            .map_err(|error| ErrorKind::Card(format!("ignore: {error}")))?;
+        let known: BTreeSet<String> = self
+            .files
+            .iter()
+            .map(|file| self.profile.fold(&file.path))
+            .collect();
+        let folders: BTreeSet<String> = self
+            .tree
+            .folders()
+            .map(|folder| self.profile.fold(&folder.path))
+            .collect();
+        let mut found = Vec::new();
+        let walk = Walk {
+            profile: self.profile,
+            globs: &globs,
+            known: &known,
+            folders: &folders,
+        };
+        walk.folder(&self.card, "", &mut found)?;
+        Ok(found)
+    }
+
     fn states(&self, readers: &mut Readers, verify: bool) -> Result<Vec<FileState>> {
         let profile = self.profile;
         let reserved = TreePath::parse(FOLDER).map_err(ErrorKind::Card)?;
@@ -649,6 +720,12 @@ impl Comparison {
         &self.locked
     }
 
+    /// The untracked files and empty folders, in the card's order of names:
+    /// none unless [`Look::untracked`].
+    pub fn untracked(&self) -> &[Untracked] {
+        self.untracked.as_deref().unwrap_or_default()
+    }
+
     /// Every file of the tree or of the manifest, sorted by path.
     pub fn files(&self) -> &[FileState] {
         &self.files
@@ -726,12 +803,15 @@ impl Comparison {
                 Some(Change::Conflict) => totals.conflicts += 1,
             }
         }
+        totals.untracked = self.untracked().len();
         totals
     }
 
     /// Makes the card hold the tree, then writes the manifest. Stops before
-    /// writing anything while a conflict is not settled.
-    pub fn sync(mut self, observer: &dyn Observer) -> Result<Totals> {
+    /// writing anything while a conflict is not settled. With `prune`, also
+    /// removes the untracked files and folders, and the folders they leave
+    /// empty: the comparison must have looked for them.
+    pub fn sync(mut self, observer: &dyn Observer, prune: bool) -> Result<Totals> {
         let totals = self.totals();
         if totals.conflicts > 0 {
             return Err(ErrorKind::Card(format!(
@@ -797,12 +877,15 @@ impl Comparison {
                 Err(error) => return Err(write(&on_card, error)),
             }
         }
-        // The folders the recipe dropped go too, once empty, deepest first.
         let kept_folders: BTreeSet<String> = self
             .tree
             .folders()
             .map(|folder| self.profile.fold(&folder.path))
             .collect();
+        if prune {
+            self.prune(observer, &kept_folders)?;
+        }
+        // The folders the recipe dropped go too, once empty, deepest first.
         let dropped: Vec<TreePath> = self
             .old
             .iter()
@@ -828,6 +911,54 @@ impl Comparison {
         };
         manifest.write(&self.card)?;
         Ok(totals)
+    }
+
+    /// Removes the untracked files and folders, then the folders they leave
+    /// empty, deepest first, but for the tree's.
+    fn prune(&mut self, observer: &dyn Observer, kept_folders: &BTreeSet<String>) -> Result<()> {
+        let Some(untracked) = self.untracked.take() else {
+            return Err(ErrorKind::Card(
+                "pruning needs a comparison that looked for untracked files".into(),
+            )
+            .into());
+        };
+        if !untracked.is_empty() {
+            observer.progress(&format!(
+                "removing {} from {}",
+                plural(untracked.len(), "untracked file"),
+                self.card.display()
+            ));
+        }
+        let mut emptied = BTreeSet::new();
+        for entry in &untracked {
+            if entry.folder {
+                emptied.insert(entry.on_card.clone());
+            } else {
+                match fs::remove_file(&entry.on_card) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(write(&entry.on_card, error)),
+                }
+            }
+            let mut parent = entry.on_card.parent();
+            while let Some(folder) = parent.filter(|folder| *folder != self.card) {
+                emptied.insert(folder.to_owned());
+                parent = folder.parent();
+            }
+        }
+        // A folder sorts before what it holds: reversed, the deepest come first.
+        for folder in emptied.iter().rev() {
+            let path = folder
+                .strip_prefix(&self.card)
+                .map(|inside| format!("/{}", inside.to_string_lossy()))
+                .unwrap_or_default();
+            if kept_folders.contains(&self.profile.fold_text(&path)) {
+                continue;
+            }
+            // A folder still holding anything stays.
+            let _ = fs::remove_dir(folder);
+        }
+        Ok(())
     }
 
     /// Writes the recipe's file over the card's, through a temporary file in
@@ -860,6 +991,64 @@ impl Comparison {
             size: metadata.len(),
             modified: modified(&metadata),
         })
+    }
+}
+
+/// What a walk of the card for untracked files knows.
+struct Walk<'a> {
+    profile: Profile,
+    globs: &'a globset::GlobSet,
+    /// The tree's and the manifest's files, folded.
+    known: &'a BTreeSet<String>,
+    /// The tree's folders, folded.
+    folders: &'a BTreeSet<String>,
+}
+
+impl Walk<'_> {
+    /// Walks the folder `on_card`, which the card spells `path` (empty for
+    /// the root), into `found`. Gives whether the folder holds anything.
+    fn folder(&self, on_card: &Path, path: &str, found: &mut Vec<Untracked>) -> Result<bool> {
+        let unreadable = |error: io::Error| {
+            let shown = if path.is_empty() { "/" } else { path };
+            ErrorKind::Card(format!(
+                "cannot read {shown} on the card: {error}. If the device keeps it to itself, add it to the target's ignore"
+            ))
+        };
+        let mut entries = fs::read_dir(on_card)
+            .map_err(unreadable)?
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(unreadable)?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        let holds = !entries.is_empty();
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child = format!("{path}/{name}");
+            let folded = self.profile.fold_text(&child);
+            if path.is_empty() && folded == self.profile.fold_text(&format!("/{FOLDER}")) {
+                continue;
+            }
+            if self.globs.is_match(&child) {
+                continue;
+            }
+            let kind = entry.file_type().map_err(unreadable)?;
+            if kind.is_dir() {
+                let inside = entry.path();
+                if !self.folder(&inside, &child, found)? && !self.folders.contains(&folded) {
+                    found.push(Untracked {
+                        path: format!("{child}/"),
+                        folder: true,
+                        on_card: inside,
+                    });
+                }
+            } else if !self.known.contains(&folded) {
+                found.push(Untracked {
+                    path: child,
+                    folder: false,
+                    on_card: entry.path(),
+                });
+            }
+        }
+        Ok(holds)
     }
 }
 

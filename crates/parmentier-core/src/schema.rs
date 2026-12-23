@@ -80,7 +80,8 @@ mod tests {
         .into_iter()
         .chain(["parmentier: 1\nx-note: hi\nx-firmware: {version: 19.0.1}\ntargets:\n  sd:\n    profile: posix\n    packages:\n      p: {inline: hi, to: /a}\n".to_owned(), "parmentier: 1\ntargets: {sd: {profile: posix, x-note: hi, packages: {a: {inline: hi, to: /a}}}}".to_owned(), "parmentier: 1\nlimits: {archive_member: 1 GiB, hook_ticks: 5}\ntargets:\n  a-b_c+d:\n    profile: posix\n    collisions: keep_first\n    packages:\n      p: {inline_b64: aGk=, to: /a}\n".to_owned(),
             "parmentier: 1\ntargets: {sd: {profile: fat32, packages: {a: {inline: a, to: /a}}, parts: {mk8: {packages: {b: {inline: b, to: /b}}, x-note: hi}}}}".to_owned(),
-            "parmentier: 1\ntargets: {sd: {profile: fat32, parts: {mk8: {packages: {b: {inline: b, to: /b}}}}}}".to_owned()])
+            "parmentier: 1\ntargets: {sd: {profile: fat32, parts: {mk8: {packages: {b: {inline: b, to: /b}}}}}}".to_owned(),
+            "parmentier: 1\ntargets: {sd: {profile: fat32, ignore: [/Nintendo, '/**/._*'], packages: {a: {inline: a, to: /a}}}}".to_owned()])
         .collect()
     }
 
@@ -263,6 +264,8 @@ mod tests {
             ("unknown recipe key", "parmentier: 1\ntarget: {}\ntargets: {sd: {profile: posix, packages: {a: {inline: hi, to: /a}}}}".to_owned()),
             ("unknown target key", "parmentier: 1\ntargets: {sd: {profile: posix, colisions: error, packages: {a: {inline: hi, to: /a}}}}".to_owned()),
             ("no parts", "parmentier: 1\ntargets: {sd: {profile: posix, parts: {}}}".to_owned()),
+            ("an ignore glob from no root", "parmentier: 1\ntargets: {sd: {profile: posix, ignore: [Nintendo], packages: {a: {inline: hi, to: /a}}}}".to_owned()),
+            ("a part with ignore", "parmentier: 1\ntargets: {sd: {profile: posix, parts: {mk8: {ignore: [/x], packages: {a: {inline: hi, to: /a}}}}}}".to_owned()),
             ("a part without packages", "parmentier: 1\ntargets: {sd: {profile: posix, parts: {mk8: {x-note: hi}}}}".to_owned()),
             ("a part with a profile", "parmentier: 1\ntargets: {sd: {profile: posix, parts: {mk8: {profile: posix, packages: {a: {inline: hi, to: /a}}}}}}".to_owned()),
             ("a part with collisions", "parmentier: 1\ntargets: {sd: {profile: posix, parts: {mk8: {collisions: error, packages: {a: {inline: hi, to: /a}}}}}}".to_owned()),

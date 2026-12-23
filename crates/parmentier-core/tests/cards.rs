@@ -8,7 +8,7 @@ use std::{fs, path::Path};
 
 use parmentier_core::{
     Network, Options, Quiet, Recipe,
-    card::{self, Comparison, Conflict, Side, State, Take},
+    card::{self, Comparison, Conflict, Look, Side, State, Take},
     recipe::path::TreePath,
 };
 use support::Workspace;
@@ -25,7 +25,7 @@ fn recipe(packages: &str) -> Recipe {
     .unwrap()
 }
 
-fn compare_with(work: &Workspace, card: &Path, packages: &str, verify: bool) -> Comparison {
+fn compare_with(work: &Workspace, card: &Path, packages: &str, look: Look) -> Comparison {
     let options = Options {
         base: work.dir.path(),
         target: None,
@@ -34,11 +34,11 @@ fn compare_with(work: &Workspace, card: &Path, packages: &str, verify: bool) -> 
         observer: &Quiet,
         lock: None,
     };
-    card::compare(&recipe(packages), card, &options, verify).unwrap()
+    card::compare(&recipe(packages), card, &options, look).unwrap()
 }
 
 fn compare(work: &Workspace, card: &Path, packages: &str) -> Comparison {
-    compare_with(work, card, packages, false)
+    compare_with(work, card, packages, Look::default())
 }
 
 /// Each file's path and state.
@@ -74,7 +74,7 @@ fn a_new_card_gets_everything_and_then_is_the_same() {
             ("/b.txt".to_owned(), State::Added)
         ]
     );
-    let totals = comparison.sync(&Quiet).unwrap();
+    let totals = comparison.sync(&Quiet, false).unwrap();
     assert_eq!(totals.added, 2);
     assert_eq!(read(&card, "a/a.txt"), "a");
     let manifest = read(&card, ".parmentier/manifest.json");
@@ -103,7 +103,7 @@ fn a_card_never_synced_adopts_what_matches_only() {
             ("/same.txt".to_owned(), State::Adopted)
         ]
     );
-    let error = comparison.sync(&Quiet).unwrap_err().to_string();
+    let error = comparison.sync(&Quiet, false).unwrap_err().to_string();
     assert!(error.contains("1 conflict not settled"), "{error}");
     assert!(!card.join(".parmentier").exists(), "nothing is written");
 
@@ -111,7 +111,7 @@ fn a_card_never_synced_adopts_what_matches_only() {
     let mut comparison = compare(&work, &card, packages);
     comparison.settle(&Take::All(Side::Card)).unwrap();
     assert_eq!(comparison.totals().kept, 1);
-    comparison.sync(&Quiet).unwrap();
+    comparison.sync(&Quiet, false).unwrap();
     assert_eq!(read(&card, "other.txt"), "mine");
     let again = compare(&work, &card, packages);
     assert!(again.files().iter().all(|file| file.state == State::Same));
@@ -129,7 +129,7 @@ fn a_card_never_synced_adopts_what_matches_only() {
     );
     let path = TreePath::parse("/other.txt").unwrap();
     comparison.settle(&Take::Path(Side::Recipe, path)).unwrap();
-    comparison.sync(&Quiet).unwrap();
+    comparison.sync(&Quiet, false).unwrap();
     assert_eq!(read(&card, "other.txt"), "newer");
 }
 
@@ -144,7 +144,7 @@ c: {inline: c1, to: /c.txt}
 d: {inline: d1, to: /d/d.txt}
 e: {inline: e1, to: /e.txt}
 f: {inline: f1, to: /f.txt}";
-    compare(&work, &card, before).sync(&Quiet).unwrap();
+    compare(&work, &card, before).sync(&Quiet, false).unwrap();
     fs::write(card.join("b.txt"), "b on the card").unwrap();
     fs::write(card.join("c.txt"), "c on the card").unwrap();
     fs::remove_file(card.join("e.txt")).unwrap();
@@ -171,7 +171,7 @@ e: {inline: e1, to: /e.txt}";
     );
     let mut comparison = comparison;
     comparison.settle(&Take::All(Side::Recipe)).unwrap();
-    let totals = comparison.sync(&Quiet).unwrap();
+    let totals = comparison.sync(&Quiet, false).unwrap();
     assert_eq!((totals.replaced, totals.removed, totals.kept), (2, 2, 2));
     assert_eq!(read(&card, "a.txt"), "a2");
     assert_eq!(read(&card, "b.txt"), "b on the card");
@@ -188,7 +188,7 @@ fn size_and_time_skip_reading_a_file_unless_verified() {
     let work = Workspace::new();
     let card = card(&work);
     let packages = "a: {inline: aaaa, to: /a.txt}";
-    compare(&work, &card, packages).sync(&Quiet).unwrap();
+    compare(&work, &card, packages).sync(&Quiet, false).unwrap();
     let path = card.join("a.txt");
     let time = fs::metadata(&path).unwrap().modified().unwrap();
     fs::write(&path, "bbbb").unwrap();
@@ -203,7 +203,15 @@ fn size_and_time_skip_reading_a_file_unless_verified() {
         [("/a.txt".to_owned(), State::Same)]
     );
     assert_eq!(
-        states(&compare_with(&work, &card, packages, true)),
+        states(&compare_with(
+            &work,
+            &card,
+            packages,
+            Look {
+                verify: true,
+                ..Look::default()
+            }
+        )),
         [("/a.txt".to_owned(), State::KeptChanged)]
     );
 }
@@ -224,7 +232,7 @@ fn the_card_s_folders_and_manifest_are_guarded() {
         &recipe("a: {inline: a, to: /.parmentier/x}"),
         &card,
         &options,
-        false,
+        Look::default(),
     )
     .err()
     .unwrap()
@@ -232,10 +240,15 @@ fn the_card_s_folders_and_manifest_are_guarded() {
     assert!(error.contains("keeps the card's manifest"), "{error}");
 
     fs::write(card.join("d"), "a file").unwrap();
-    let error = card::compare(&recipe("a: {inline: a, to: /d/a}"), &card, &options, false)
-        .err()
-        .unwrap()
-        .to_string();
+    let error = card::compare(
+        &recipe("a: {inline: a, to: /d/a}"),
+        &card,
+        &options,
+        Look::default(),
+    )
+    .err()
+    .unwrap()
+    .to_string();
     assert!(error.contains("/d is a file on the card"), "{error}");
 
     let other = Options {
@@ -243,11 +256,136 @@ fn the_card_s_folders_and_manifest_are_guarded() {
         ..options
     };
     compare(&work, &card, "a: {inline: a, to: /a}")
-        .sync(&Quiet)
+        .sync(&Quiet, false)
         .unwrap();
-    let error = card::compare(&recipe("a: {inline: a, to: /a}"), &card, &other, false)
-        .err()
-        .unwrap()
-        .to_string();
+    let error = card::compare(
+        &recipe("a: {inline: a, to: /a}"),
+        &card,
+        &other,
+        Look::default(),
+    )
+    .err()
+    .unwrap()
+    .to_string();
     assert!(error.contains("holds the target sd, not usb"), "{error}");
+}
+
+#[test]
+fn a_pruning_sync_removes_what_neither_the_recipe_nor_ignore_knows() {
+    let work = Workspace::new();
+    let card = card(&work);
+    let recipe = Recipe::parse(
+        "parmentier: 1
+targets:
+  sd:
+    profile: fat32
+    ignore: [/nintendo, /**/._*]
+    packages:
+      a: {inline: a, to: /a.txt}
+      keep: {inline: k, to: /keep/a.txt}",
+    )
+    .unwrap();
+    let options = Options {
+        base: work.dir.path(),
+        target: None,
+        cache: &work.cache,
+        network: Network::Offline,
+        observer: &Quiet,
+        lock: None,
+    };
+    let look = Look {
+        untracked: true,
+        ..Look::default()
+    };
+    for (path, text) in [
+        ("junk/x.txt", "x"),
+        ("junk/sub/y.txt", "y"),
+        ("keep/extra.txt", "e"),
+        ("Nintendo/save.dat", "s"),
+        ("._a.txt", "macOS"),
+    ] {
+        fs::create_dir_all(card.join(path).parent().unwrap()).unwrap();
+        fs::write(card.join(path), text).unwrap();
+    }
+    fs::create_dir(card.join("empty")).unwrap();
+
+    let comparison = card::compare(&recipe, &card, &options, look).unwrap();
+    let untracked: Vec<&str> = comparison
+        .untracked()
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect();
+    assert_eq!(
+        untracked,
+        [
+            "/empty/",
+            "/junk/sub/y.txt",
+            "/junk/x.txt",
+            "/keep/extra.txt"
+        ]
+    );
+    assert_eq!(comparison.totals().untracked, 4);
+    // Not looked for: nothing to prune.
+    let error = card::compare(&recipe, &card, &options, Look::default())
+        .unwrap()
+        .sync(&Quiet, true)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("looked for untracked files"), "{error}");
+
+    comparison.sync(&Quiet, true).unwrap();
+    for gone in ["junk", "empty", "keep/extra.txt"] {
+        assert!(!card.join(gone).exists(), "{gone}");
+    }
+    for kept in [
+        "a.txt",
+        "keep/a.txt",
+        "Nintendo/save.dat",
+        "._a.txt",
+        ".parmentier/manifest.json",
+    ] {
+        assert!(card.join(kept).exists(), "{kept}");
+    }
+    let again = card::compare(&recipe, &card, &options, look).unwrap();
+    assert!(again.untracked().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_folder_is_named_unless_ignored() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let work = Workspace::new();
+    let card = card(&work);
+    fs::create_dir(card.join("locked")).unwrap();
+    fs::set_permissions(card.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+    let options = Options {
+        base: work.dir.path(),
+        target: None,
+        cache: &work.cache,
+        network: Network::Offline,
+        observer: &Quiet,
+        lock: None,
+    };
+    let look = Look {
+        untracked: true,
+        ..Look::default()
+    };
+    let read = |ignore: &str| {
+        let recipe = Recipe::parse(&format!(
+            "parmentier: 1\ntargets:\n  sd:\n    profile: posix\n    ignore: [{ignore}]\n    packages:\n      a: {{inline: a, to: /a.txt}}"
+        ))
+        .unwrap();
+        card::compare(&recipe, &card, &options, look).map(|comparison| comparison.untracked().len())
+    };
+    let error = read("/other").err().unwrap().to_string();
+    fs::set_permissions(card.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        error.contains("cannot read /locked on the card")
+            && error.contains("add it to the target's ignore"),
+        "{error}"
+    );
+    fs::set_permissions(card.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+    let untracked = read("/locked").unwrap();
+    fs::set_permissions(card.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(untracked, 0);
 }

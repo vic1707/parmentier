@@ -75,7 +75,7 @@ fn parm_knows_no_generator_key() {
     );
     assert!(
         error.starts_with(
-            "error: unknown key `apps`: a target takes profile, collisions, packages, parts; your own keys start with x-\n"
+            "error: unknown key `apps`: a target takes profile, collisions, packages, parts, ignore; your own keys start with x-\n"
         ),
         "{error}"
     );
