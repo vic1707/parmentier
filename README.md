@@ -150,24 +150,27 @@ a change in the recipe:
   is not reported again until the recipe changes it.
 
 A card never synced has no manifest: its files identical to the recipe's are
-adopted, and different ones are conflicts. A card built with `parm build` and
+in place, and the first sync records them; different ones are conflicts. A card built with `parm build` and
 copied by hand is one.
 
-`parm diff RECIPE CARD` lists the changes a sync would make, by package,
-with the package's `x-version`. `sync` lists those it makes. A package whose
-files all change alike takes one line, and so does a folder whose files are
-one package's and all change alike:
+`parm diff RECIPE CARD` lists, by package, what a sync would change, with the
+package's `x-version`; `sync` lists what it changes. A file is **missing**
+from the card, **outdated** (the recipe changed it), **dropped** by the
+recipe, **in place** (the card holds the recipe's file but no sync recorded
+it yet: the next one does, without writing it), **changed** on the card and
+kept, or in **conflict**. A package whose files all share a state takes one
+line, and so does a folder whose files are one package's and all share one:
 
 ```
-sd › hekate 6.5.5 → 6.5.6: 17 replaced, the whole package
-sd › mk8 › ctgp-dx 1.1.1: 1120 added, the whole package
-sd › lockpick-rcm: 1 added, 1 already on the card
-  adopt /bootloader/payloads/Lockpick_RCM_Pro.bin: already on the card
-  add /config/lockpick_rcm_pro/config.ini
-sd › sys-patch: 1 replaced, 4 added
-  add /atmosphere/contents/420000000000000B/ (4 files)
-  replace /config/sys-patch/config.ini
-sd: 1125 added, 18 replaced, 1 already on the card
+sd › hekate 6.5.5 → 6.5.6: outdated (17 files)
+sd › mk8 › ctgp-dx 1.1.1: missing (1120 files)
+sd › lockpick-rcm: 1 missing, 1 in place
+  in place /bootloader/payloads/Lockpick_RCM_Pro.bin
+  missing /config/lockpick_rcm_pro/config.ini
+sd › sys-patch: 1 outdated, 4 missing
+  missing /atmosphere/contents/420000000000000B/ (4 files)
+  outdated /config/sys-patch/config.ini
+sd: 1125 missing, 18 outdated, 1 in place
 ```
 
 `-v` lists every file, `-q` only the totals and the conflicts. With
