@@ -76,12 +76,17 @@ pub(crate) fn print(comparison: &mut Comparison, detail: Detail) -> Result<()> {
                 && whole(&files, owner)
                 && !(content && changed.iter().any(|file| shows_content(file)));
             let (old, new) = comparison.versions(&owner.package);
-            println!(
-                "{target} › {owner}{}: {}{}",
-                version(old, new),
-                counts(&totals(&changed)),
-                if whole { ", the whole package" } else { "" }
-            );
+            let summary = match changed.first().and_then(|file| file.change()) {
+                Some(change) if whole => {
+                    let files = match changed.len() {
+                        1 => "1 file".to_owned(),
+                        count => format!("{count} files"),
+                    };
+                    format!("{} ({files})", state(change))
+                }
+                _ => counts(&totals(&changed)),
+            };
+            println!("{target} › {owner}{}: {summary}", version(old, new));
             if whole {
                 continue;
             }
@@ -174,14 +179,11 @@ fn counts(totals: &Totals) -> String {
         count => format!("{count} conflicts"),
     };
     let parts = [
-        (totals.added, format!("{} added", totals.added)),
-        (totals.replaced, format!("{} replaced", totals.replaced)),
-        (totals.removed, format!("{} removed", totals.removed)),
+        (totals.added, format!("{} missing", totals.added)),
+        (totals.replaced, format!("{} outdated", totals.replaced)),
+        (totals.removed, format!("{} dropped", totals.removed)),
         (totals.kept, format!("{} kept as on the card", totals.kept)),
-        (
-            totals.adopted,
-            format!("{} already on the card", totals.adopted),
-        ),
+        (totals.adopted, format!("{} in place", totals.adopted)),
         (totals.conflicts, conflicts),
     ];
     parts
@@ -192,8 +194,8 @@ fn counts(totals: &Totals) -> String {
         .join(", ")
 }
 
-/// What a line says of a file, its path aside: `add`, or `keep` with
-/// `: changed on the card`.
+/// What a line says of a file, its path aside: `missing`, or `changed` with
+/// `: on the card, kept`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Kind {
     verb: &'static str,
@@ -209,25 +211,37 @@ impl Kind {
     }
 }
 
-/// What happens to one file.
+/// A package's state when all its files share it: `missing (11 files)`.
+fn state(change: Change) -> &'static str {
+    match change {
+        Change::Added => "missing",
+        Change::Replaced => "outdated",
+        Change::Removed => "dropped by the recipe",
+        Change::Kept => "kept as on the card",
+        Change::Adopted => "in place",
+        Change::Conflict => "in conflict",
+    }
+}
+
+/// A file's state, which a sync then settles.
 fn kind(file: &FileState) -> Kind {
     match (file.state, file.settled) {
-        (State::Same, _) => Kind::new("keep", ""),
-        (State::Adopted, _) => Kind::new("adopt", ": already on the card"),
-        (State::Added, _) => Kind::new("add", ""),
-        (State::Replaced, _) => Kind::new("replace", ""),
-        (State::Removed, _) => Kind::new("remove", ""),
-        (State::KeptChanged, _) => Kind::new("keep", ": changed on the card"),
-        (State::KeptRemoved, _) => Kind::new("keep", " off the card: removed from it"),
+        (State::Same, _) => Kind::new("same", ""),
+        (State::Adopted, _) => Kind::new("in place", ""),
+        (State::Added, _) => Kind::new("missing", ""),
+        (State::Replaced, _) => Kind::new("outdated", ""),
+        (State::Removed, _) => Kind::new("dropped", ""),
+        (State::KeptChanged, _) => Kind::new("changed", ": on the card, kept"),
+        (State::KeptRemoved, _) => Kind::new("removed", ": from the card, kept off it"),
         (State::Conflict(conflict), None) => Kind::new("conflict", &format!(": {conflict}")),
         (State::Conflict(conflict), Some(side)) => {
-            let verb = match file.change() {
-                Some(Change::Added) => "add",
-                Some(Change::Replaced) => "replace",
-                Some(Change::Removed) => "remove",
-                _ => "keep",
+            let label = match file.change() {
+                Some(Change::Added) => "missing",
+                Some(Change::Replaced) => "outdated",
+                Some(Change::Removed) => "dropped",
+                _ => "kept",
             };
-            Kind::new(verb, &format!(": {conflict}, settled for the {side}"))
+            Kind::new(label, &format!(": {conflict}, settled for the {side}"))
         }
     }
 }
@@ -260,7 +274,7 @@ struct Line {
     kind: Kind,
 }
 
-/// `add /a.txt`, or `add /atmosphere/ (12 files)`.
+/// `missing /a.txt`, or `missing /atmosphere/ (12 files)`.
 impl std::fmt::Display for Line {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Kind { verb, note } = &self.kind;
@@ -439,22 +453,45 @@ mod tests {
     fn a_folder_changed_alike_takes_one_line() {
         let (a, b) = (owner("a"), owner("b"));
         let files = listed(&[
-            ("/atmosphere/contents/01/exefs/main", &a, Some("add"), false),
-            ("/atmosphere/contents/01/romfs/x", &a, Some("add"), false),
-            ("/atmosphere/contents/02/romfs/y", &b, Some("add"), false),
-            ("/atmosphere/contents/02/romfs/z", &b, Some("add"), false),
-            ("/atmosphere/hbl.nsp", &b, Some("add"), false),
-            ("/payload.bin", &a, Some("add"), false),
+            (
+                "/atmosphere/contents/01/exefs/main",
+                &a,
+                Some("missing"),
+                false,
+            ),
+            (
+                "/atmosphere/contents/01/romfs/x",
+                &a,
+                Some("missing"),
+                false,
+            ),
+            (
+                "/atmosphere/contents/02/romfs/y",
+                &b,
+                Some("missing"),
+                false,
+            ),
+            (
+                "/atmosphere/contents/02/romfs/z",
+                &b,
+                Some("missing"),
+                false,
+            ),
+            ("/atmosphere/hbl.nsp", &b, Some("missing"), false),
+            ("/payload.bin", &a, Some("missing"), false),
         ]);
         assert_eq!(
             lines(&files, &a),
-            ["add /atmosphere/contents/01/ (2 files)", "add /payload.bin"]
+            [
+                "missing /atmosphere/contents/01/ (2 files)",
+                "missing /payload.bin"
+            ]
         );
         assert_eq!(
             lines(&files, &b),
             [
-                "add /atmosphere/contents/02/ (2 files)",
-                "add /atmosphere/hbl.nsp"
+                "missing /atmosphere/contents/02/ (2 files)",
+                "missing /atmosphere/hbl.nsp"
             ]
         );
     }
@@ -463,18 +500,18 @@ mod tests {
     fn a_folder_changed_otherwise_lists_its_files() {
         let a = owner("a");
         let files = listed(&[
-            ("/bootloader/hekate_ipl.ini", &a, Some("replace"), false),
-            ("/bootloader/res/icon.bmp", &a, Some("add"), false),
-            ("/bootloader/res/logo.bmp", &a, Some("add"), false),
+            ("/bootloader/hekate_ipl.ini", &a, Some("outdated"), false),
+            ("/bootloader/res/icon.bmp", &a, Some("missing"), false),
+            ("/bootloader/res/logo.bmp", &a, Some("missing"), false),
             ("/bootloader/sys/nyx.bin", &a, None, false),
-            ("/bootloader/sys/res.pak", &a, Some("add"), false),
+            ("/bootloader/sys/res.pak", &a, Some("missing"), false),
         ]);
         assert_eq!(
             lines(&files, &a),
             [
-                "replace /bootloader/hekate_ipl.ini",
-                "add /bootloader/res/ (2 files)",
-                "add /bootloader/sys/res.pak",
+                "outdated /bootloader/hekate_ipl.ini",
+                "missing /bootloader/res/ (2 files)",
+                "missing /bootloader/sys/res.pak",
             ]
         );
     }
@@ -483,18 +520,18 @@ mod tests {
     fn a_file_alone_in_its_folder_or_shown_alone_keeps_its_line() {
         let a = owner("a");
         let files = listed(&[
-            ("/config/a/one.ini", &a, Some("replace"), true),
-            ("/config/a/two.ini", &a, Some("replace"), false),
-            ("/config/b/three.ini", &a, Some("replace"), false),
-            ("/switch/x/x.nro", &a, Some("add"), false),
+            ("/config/a/one.ini", &a, Some("outdated"), true),
+            ("/config/a/two.ini", &a, Some("outdated"), false),
+            ("/config/b/three.ini", &a, Some("outdated"), false),
+            ("/switch/x/x.nro", &a, Some("missing"), false),
         ]);
         assert_eq!(
             lines(&files, &a),
             [
-                "replace /config/a/one.ini",
-                "replace /config/a/two.ini",
-                "replace /config/b/three.ini",
-                "add /switch/x/x.nro",
+                "outdated /config/a/one.ini",
+                "outdated /config/a/two.ini",
+                "outdated /config/b/three.ini",
+                "missing /switch/x/x.nro",
             ]
         );
     }
@@ -503,13 +540,13 @@ mod tests {
     fn folders_differing_in_case_are_one() {
         let (a, b) = (owner("a"), owner("b"));
         let files = listed(&[
-            ("/Atmosphere/a", &a, Some("add"), false),
-            ("/Atmosphere/b", &a, Some("add"), false),
-            ("/atmosphere/c", &b, Some("add"), false),
+            ("/Atmosphere/a", &a, Some("missing"), false),
+            ("/Atmosphere/b", &a, Some("missing"), false),
+            ("/atmosphere/c", &b, Some("missing"), false),
         ]);
         assert_eq!(
             lines(&files, &a),
-            ["add /Atmosphere/a", "add /Atmosphere/b"]
+            ["missing /Atmosphere/a", "missing /Atmosphere/b"]
         );
     }
 }
