@@ -166,15 +166,20 @@ enum Command {
     },
     /// Makes CARD hold the recipe's tree. It adds, replaces and removes the
     /// recipe's files, keeps the card's own changes, and never touches a file
-    /// the recipe did not place. A conflict stops it before it writes
-    /// anything, unless --take settles it.
+    /// the recipe did not place unless --prune. A conflict is left as the card
+    /// has it, and said, unless --force or --take settles it for the recipe.
     Sync {
         /// The recipe, or - to read it from stdin.
         recipe: PathBuf,
         /// The card's folder.
         card: PathBuf,
+        /// Makes every file of the recipe's tree the recipe's, even one the
+        /// card changed or removed, kept before or in conflict.
+        #[arg(long)]
+        force: bool,
         /// Settles conflicts: `recipe` or `card` settles all of them,
-        /// `recipe:PATH` or `card:PATH` one. Give it once per choice.
+        /// `recipe:PATH` or `card:PATH` one. Give it once per choice; it
+        /// comes after --force.
         #[arg(long, value_name = "SIDE[:PATH]", value_parser = card::parse_take)]
         take: Vec<Take>,
         /// Prints what would change, and changes nothing.
@@ -626,6 +631,7 @@ impl Cli {
             Command::Sync {
                 recipe,
                 card,
+                force,
                 take,
                 dry_run,
                 prune,
@@ -640,14 +646,13 @@ impl Cli {
                     prune,
                     !dry_run,
                 )?;
+                if force {
+                    compared.comparison.force();
+                }
                 for take in &take {
                     compared.comparison.settle(take)?;
                 }
                 card::print(&mut compared.comparison, levels.detail(false), prune)?;
-                let conflicts = compared.comparison.totals().conflicts;
-                if conflicts > 0 {
-                    bail!("the card is unchanged: settle the conflicts first");
-                }
                 if dry_run {
                     eprintln!("dry run: the card is unchanged");
                     return Ok(());

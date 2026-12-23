@@ -139,7 +139,7 @@ pub enum State {
     KeptChanged,
     /// Removed from the card only: left removed.
     KeptRemoved,
-    /// Needs `--take`.
+    /// Left as the card has it, and said, unless settled for the recipe.
     Conflict(Conflict),
 }
 
@@ -202,7 +202,7 @@ pub enum Change {
     Removed,
     /// Left as the card has it.
     Kept,
-    /// A conflict not settled.
+    /// A conflict not settled: left as the card has it.
     Conflict,
 }
 
@@ -210,6 +210,12 @@ impl FileState {
     /// What a sync does to the file: none when the card already holds it.
     pub fn change(&self) -> Option<Change> {
         Some(match (self.state, self.settled) {
+            // Settled for the recipe: a conflict, or forced.
+            (_, Some(Side::Recipe)) => match (&self.wanted, &self.card) {
+                (Some(_), Some(_)) => Change::Replaced,
+                (Some(_), None) => Change::Added,
+                (None, _) => Change::Removed,
+            },
             (State::Same, _) => return None,
             (State::Adopted, _) => Change::Adopted,
             (State::Added, _) => Change::Added,
@@ -218,19 +224,15 @@ impl FileState {
             (State::KeptChanged | State::KeptRemoved, _)
             | (State::Conflict(_), Some(Side::Card)) => Change::Kept,
             (State::Conflict(_), None) => Change::Conflict,
-            (State::Conflict(_), Some(Side::Recipe)) => match (&self.wanted, &self.card) {
-                (Some(_), Some(_)) => Change::Replaced,
-                (Some(_), None) => Change::Added,
-                (None, _) => Change::Removed,
-            },
         })
     }
 
     /// Whether the card changes.
     fn writes(&self) -> Option<Side> {
         match (self.state, self.settled) {
-            (State::Added | State::Replaced | State::Removed, _) => Some(Side::Recipe),
-            (State::Conflict(_), Some(Side::Recipe)) => Some(Side::Recipe),
+            (State::Added | State::Replaced | State::Removed, _) | (_, Some(Side::Recipe)) => {
+                Some(Side::Recipe)
+            }
             _ => None,
         }
     }
@@ -759,6 +761,21 @@ impl Comparison {
         file.path.under(&self.card)
     }
 
+    /// Settles every conflict for the recipe, and takes back the tree's files
+    /// the card holds otherwise, even those kept for it before: each file of
+    /// the tree then ends as the recipe's, and each the recipe dropped goes.
+    pub fn force(&mut self) {
+        for file in &mut self.files {
+            let differs = match &file.wanted {
+                Some(wanted) => file.card.as_ref().map(|card| card.sha256) != Some(wanted.sha256),
+                None => false,
+            };
+            if differs || matches!(file.state, State::Conflict(_)) {
+                file.settled = Some(Side::Recipe);
+            }
+        }
+    }
+
     /// Settles the conflicts `take` names. A path that is no conflict is an
     /// error.
     pub fn settle(&mut self, take: &Take) -> Result<()> {
@@ -807,19 +824,14 @@ impl Comparison {
         totals
     }
 
-    /// Makes the card hold the tree, then writes the manifest. Stops before
-    /// writing anything while a conflict is not settled. With `prune`, also
-    /// removes the untracked files and folders, and the folders they leave
-    /// empty: the comparison must have looked for them.
+    /// Makes the card hold the tree, then writes the manifest. A conflict
+    /// not settled is left as the card has it: the manifest records the
+    /// card's version as kept, and a file the recipe dropped as no longer
+    /// its. With `prune`, also removes the untracked files and folders, and
+    /// the folders they leave empty: the comparison must have looked for
+    /// them.
     pub fn sync(mut self, observer: &dyn Observer, prune: bool) -> Result<Totals> {
         let totals = self.totals();
-        if totals.conflicts > 0 {
-            return Err(ErrorKind::Card(format!(
-                "{} not settled: settle with --take recipe or --take card, or --take recipe:PATH for one file",
-                plural(totals.conflicts, "conflict")
-            ))
-            .into());
-        }
         // Folders first, parents before their contents.
         for folder in self.tree.folders() {
             let on_card = folder.path.under(&self.card);

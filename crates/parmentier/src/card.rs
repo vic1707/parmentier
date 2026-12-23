@@ -133,7 +133,7 @@ pub(crate) fn print(comparison: &mut Comparison, detail: Detail, pruning: bool) 
         .filter(|file| file.change() == Some(Change::Conflict))
         .collect();
     if !conflicts.is_empty() {
-        println!("conflicts:");
+        println!("conflicts, left as on the card:");
         for file in &conflicts {
             if let State::Conflict(conflict) = file.state {
                 println!(
@@ -144,7 +144,7 @@ pub(crate) fn print(comparison: &mut Comparison, detail: Detail, pruning: bool) 
             }
         }
         println!(
-            "settle them with --take recipe or --take card, or one with --take recipe:{}",
+            "sync --force replaces them with the recipe's files, --take recipe:{} one",
             conflicts[0].path
         );
     }
@@ -240,7 +240,19 @@ fn state(change: Change) -> &'static str {
 
 /// A file's state, which a sync then settles.
 fn kind(file: &FileState) -> Kind {
+    let forced = |note: &str| {
+        let label = match file.change() {
+            Some(Change::Added) => "missing",
+            Some(Change::Removed) => "dropped",
+            _ => "outdated",
+        };
+        Kind::new(label, &format!(": {note}, taken back by --force"))
+    };
     match (file.state, file.settled) {
+        (State::KeptRemoved, Some(Side::Recipe)) => forced("removed from the card"),
+        (State::Same | State::KeptChanged | State::Adopted, Some(Side::Recipe)) => {
+            forced("changed on the card")
+        }
         (State::Same, _) => Kind::new("same", ""),
         (State::Adopted, _) => Kind::new("in place", ""),
         (State::Added, _) => Kind::new("missing", ""),

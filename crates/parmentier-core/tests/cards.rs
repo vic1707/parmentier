@@ -103,16 +103,12 @@ fn a_card_never_synced_adopts_what_matches_only() {
             ("/same.txt".to_owned(), State::Adopted)
         ]
     );
-    let error = comparison.sync(&Quiet, false).unwrap_err().to_string();
-    assert!(error.contains("1 conflict not settled"), "{error}");
-    assert!(!card.join(".parmentier").exists(), "nothing is written");
+    // Not settled, the conflict is left as on the card, and the rest synced.
+    let totals = comparison.sync(&Quiet, false).unwrap();
+    assert_eq!((totals.conflicts, totals.adopted), (1, 1));
+    assert_eq!(read(&card, "other.txt"), "mine");
 
     // Kept for the card, it is not reported again.
-    let mut comparison = compare(&work, &card, packages);
-    comparison.settle(&Take::All(Side::Card)).unwrap();
-    assert_eq!(comparison.totals().kept, 1);
-    comparison.sync(&Quiet, false).unwrap();
-    assert_eq!(read(&card, "other.txt"), "mine");
     let again = compare(&work, &card, packages);
     assert!(again.files().iter().all(|file| file.state == State::Same));
     assert_eq!(read(&card, "unowned.txt"), "left alone");
@@ -388,4 +384,34 @@ fn an_unreadable_folder_is_named_unless_ignored() {
     let untracked = read("/locked").unwrap();
     fs::set_permissions(card.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(untracked, 0);
+}
+
+#[test]
+fn force_takes_back_what_the_card_changed_or_removed() {
+    let work = Workspace::new();
+    let card = card(&work);
+    let packages =
+        "a: {inline: a, to: /a.txt}\nb: {inline: b, to: /b.txt}\nc: {inline: c, to: /c.txt}";
+    compare(&work, &card, packages).sync(&Quiet, false).unwrap();
+    fs::write(card.join("a.txt"), "mine").unwrap();
+    fs::remove_file(card.join("b.txt")).unwrap();
+    // Kept for the card: not reported again.
+    let totals = compare(&work, &card, packages).sync(&Quiet, false).unwrap();
+    assert_eq!(totals.kept, 2);
+    assert!(
+        compare(&work, &card, packages)
+            .files()
+            .iter()
+            .all(|file| file.change().is_none())
+    );
+
+    let mut comparison = compare(&work, &card, packages);
+    comparison.force();
+    let totals = comparison.totals();
+    assert_eq!((totals.replaced, totals.added), (1, 1));
+    comparison.sync(&Quiet, false).unwrap();
+    assert_eq!(read(&card, "a.txt"), "a");
+    assert_eq!(read(&card, "b.txt"), "b");
+    let again = compare(&work, &card, packages);
+    assert!(again.files().iter().all(|file| file.state == State::Same));
 }

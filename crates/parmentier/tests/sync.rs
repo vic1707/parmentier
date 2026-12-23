@@ -95,11 +95,14 @@ sd: 3 missing
     );
     assert!(out.contains("    -autoboot=1"), "{out}");
     assert!(out.contains("    +bootwait=3"), "{out}");
-    let (ok, out, err) = parm(dir, &["sync", "r.yml", "card"]);
-    assert!(!ok);
-    assert!(err.contains("settle the conflicts first"), "{err}");
+    let (ok, out, err) = parm(dir, &["sync", "r.yml", "card", "--dry-run"]);
+    assert!(ok, "{err}");
     assert!(
-        out.contains("--take recipe:/bootloader/hekate_ipl.ini"),
+        out.contains("conflicts, left as on the card:\n  /bootloader/hekate_ipl.ini (sd › hekate): changed by the recipe and on the card\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("sync --force replaces them with the recipe's files, --take recipe:/bootloader/hekate_ipl.ini one"),
         "{out}"
     );
     assert_eq!(
@@ -134,7 +137,25 @@ sd: 1 outdated, 1 kept as on the card
     assert!(ok);
     assert_eq!(out, "sd: the card holds the recipe's tree\n");
 
-    let dropped = recipe("6.5.6", "autoboot=0\\nbootwait=3", "new");
+    // The recipe changes the file the card kept: a conflict, which a sync
+    // leaves as on the card, and --force settles for the recipe.
+    fs::write(dir.join("r.yml"), recipe("6.5.6", "autoboot=0", "new")).unwrap();
+    let (ok, out, err) = parm(dir, &["sync", "r.yml", "card", "-q"]);
+    assert!(ok, "{err}");
+    assert!(out.ends_with("sd: 1 conflict\n"), "{out}");
+    assert_eq!(
+        fs::read_to_string(dir.join("card/bootloader/hekate_ipl.ini")).unwrap(),
+        "autoboot=1"
+    );
+    let (ok, out, err) = parm(dir, &["sync", "r.yml", "card", "--force", "-q"]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "sd: 1 outdated\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("card/bootloader/hekate_ipl.ini")).unwrap(),
+        "autoboot=0"
+    );
+
+    let dropped = recipe("6.5.6", "autoboot=0", "new");
     let dropped = &dropped[..dropped.find("    parts:").unwrap()];
     fs::write(dir.join("dropped.yml"), dropped).unwrap();
     let (ok, out, _) = parm(dir, &["diff", "dropped.yml", "card"]);
