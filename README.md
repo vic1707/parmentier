@@ -153,10 +153,26 @@ A card never synced has no manifest: its files identical to the recipe's are
 adopted, and different ones are conflicts. A card built with `parm build` and
 copied by hand is one.
 
-`parm diff RECIPE CARD` lists every change, file by file; `--content` shows
-how text files differ. `sync` prints them by package, with the package's
-`x-version`: "sd › hekate 6.5.5 → 6.5.6: 1 replaced". `-q` prints the totals
-only, `-v` every file, and `--dry-run` writes nothing.
+`parm diff RECIPE CARD` lists the changes a sync would make, by package,
+with the package's `x-version`. `sync` lists those it makes. A package whose
+files all change alike takes one line, and so does a folder whose files are
+one package's and all change alike:
+
+```
+sd › hekate 6.5.5 → 6.5.6: 17 replaced, the whole package
+sd › mk8 › ctgp-dx 1.1.1: 1120 added, the whole package
+sd › lockpick-rcm: 1 added, 1 already on the card
+  adopt /bootloader/payloads/Lockpick_RCM_Pro.bin: already on the card
+  add /config/lockpick_rcm_pro/config.ini
+sd › sys-patch: 1 replaced, 4 added
+  add /atmosphere/contents/420000000000000B/ (4 files)
+  replace /config/sys-patch/config.ini
+sd: 1125 added, 18 replaced, 1 already on the card
+```
+
+`-v` lists every file, `-q` only the totals and the conflicts. With
+`--content`, `diff` shows how text files differ. `sync --dry-run` writes
+nothing.
 
 A file whose size and time are as the last sync left them is not read again;
 `--verify` reads every one. `--target` names the target the card holds; by
