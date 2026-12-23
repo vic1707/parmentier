@@ -12,8 +12,8 @@ use crate::{
     blob::{Blob, Readers},
     cache::Cache,
     hash::Sha256,
-    recipe::{Collisions, Name, path::TreePath},
-    tree::{Node, Tree},
+    recipe::{Collisions, path::TreePath},
+    tree::{Node, Owner, Tree},
 };
 
 /// Installs what needs nothing from the build: `sha256` and the codecs.
@@ -69,7 +69,7 @@ pub(super) struct State<'a> {
     pub readers: &'a mut Readers,
     pub cache: &'a Cache,
     /// The package whose hook runs: it owns what the hook writes.
-    pub owner: &'a Name,
+    pub owner: &'a Owner,
     /// The policy for writes onto another package's file.
     pub policy: Collisions,
 }
@@ -282,8 +282,8 @@ pub(super) fn install_tree<'scope, 'env>(
             let state = state.borrow();
             let tree = state.tree();
             match (tree.file(&at), tree.folder_owner(&at)) {
-                (Some(file), _) => Ok(file.owner.to_string()),
-                (None, Some(owner)) => Ok(owner.to_string()),
+                (Some(file), _) => Ok(file.owner.package.to_string()),
+                (None, Some(owner)) => Ok(owner.package.to_string()),
                 (None, None) => Err(mlua::Error::runtime(format!("{at} is not in the tree"))),
             }
         })?,

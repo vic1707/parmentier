@@ -596,6 +596,7 @@ fn read_recipe(path: &Path, base: Option<PathBuf>, snippets: bool) -> Result<(So
 fn print_plan(plan: &Plan) {
     for target in &plan.targets {
         for package in &target.packages {
+            let owner = package.owner();
             for placement in &package.placements {
                 let source = &placement.job;
                 let member = placement
@@ -604,8 +605,8 @@ fn print_plan(plan: &Plan) {
                     .map(|member| format!(" {member} of"))
                     .unwrap_or_default();
                 println!(
-                    "{} › {}: {} ←{member} {source}",
-                    target.name, package.name, placement.op
+                    "{} › {owner}: {} ←{member} {source}",
+                    target.name, placement.op
                 );
             }
             for derived in &package.derived {
@@ -618,9 +619,8 @@ fn print_plan(plan: &Plan) {
                     })
                     .collect();
                 println!(
-                    "{} › {}: derive {} ← {}",
+                    "{} › {owner}: derive {} ← {}",
                     target.name,
-                    package.name,
                     derived.derive.describe(),
                     inputs.join(", ")
                 );

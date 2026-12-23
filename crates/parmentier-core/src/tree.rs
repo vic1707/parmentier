@@ -10,6 +10,23 @@ use crate::{
     recipe::{Collisions, Name, path::TreePath},
 };
 
+/// The package that placed a file, and the part of the target holding it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owner {
+    pub part: Option<Name>,
+    pub package: Name,
+}
+
+/// `mk8 › ctgp-dx`, or `hekate` outside a part.
+impl std::fmt::Display for Owner {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.part {
+            Some(part) => write!(formatter, "{part} › {}", self.package),
+            None => write!(formatter, "{}", self.package),
+        }
+    }
+}
+
 /// A file of the tree.
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -19,7 +36,7 @@ pub struct Node {
     pub blob: Blob,
     pub mode: u32,
     /// The package that placed the file, or whose hook wrote it.
-    pub owner: Name,
+    pub owner: Owner,
 }
 
 /// A folder of the tree.
@@ -27,7 +44,7 @@ pub struct Node {
 pub struct Folder {
     pub path: TreePath,
     pub mode: u32,
-    pub owner: Name,
+    pub owner: Owner,
 }
 
 /// The files and folders of one target, keyed by path as the profile compares them.
@@ -84,7 +101,7 @@ impl Tree {
     }
 
     /// Adds the folders holding `path`, refusing a file in the way.
-    fn parents(&mut self, path: &TreePath, owner: &Name) -> Result<(), String> {
+    fn parents(&mut self, path: &TreePath, owner: &Owner) -> Result<(), String> {
         for parent in path.parents() {
             let key = self.profile.fold(&parent);
             if let Some(file) = self.files.get(&key) {
@@ -109,7 +126,7 @@ impl Tree {
     }
 
     /// Adds a folder, which may already exist.
-    pub fn add_folder(&mut self, path: &TreePath, owner: &Name) -> Result<(), String> {
+    pub fn add_folder(&mut self, path: &TreePath, owner: &Owner) -> Result<(), String> {
         if path.is_root() {
             return Ok(());
         }
@@ -136,7 +153,8 @@ impl Tree {
     }
 
     /// Adds a file, settling a clash with another package's file by `policy`.
-    /// Two files of one package at one path are always an error.
+    /// Two files of one package at one path are always an error, and two
+    /// parts' files are settled as `error` settles them.
     pub fn add_file(
         &mut self,
         node: Node,
@@ -163,7 +181,8 @@ impl Tree {
         if earlier.owner == node.owner {
             return Err(format!("{} places two files at {path}", node.owner));
         }
-        match policy {
+        let parts = earlier.owner.part != node.owner.part;
+        match if parts { Collisions::Error } else { policy } {
             Collisions::Overwrite => {
                 self.notices.push(format!(
                     "{} replaces {}'s {}",
@@ -187,9 +206,13 @@ impl Tree {
             Collisions::Error => {
                 let same = readers.sha256(&earlier.blob)? == readers.sha256(&node.blob)?
                     && earlier.mode == node.mode;
+                let fix = match parts {
+                    true => "Two parts never place one path: remove one",
+                    false => "Remove one, or set `collisions`",
+                };
                 if !same {
                     return Err(format!(
-                        "{} and {} both place {path}, with different contents. Remove one, or set `collisions`",
+                        "{} and {} both place {path}, with different contents. {fix}",
                         earlier.owner, node.owner
                     ));
                 }
@@ -204,7 +227,7 @@ impl Tree {
     }
 
     /// The package that made the folder at `path`, if there is one.
-    pub fn folder_owner(&self, path: &TreePath) -> Option<&Name> {
+    pub fn folder_owner(&self, path: &TreePath) -> Option<&Owner> {
         let folder = self.folders.get(&self.profile.fold(path))?;
         Some(&folder.owner)
     }
@@ -297,12 +320,26 @@ mod tests {
         Name::try_from(text.to_owned()).unwrap()
     }
 
-    fn node(cache: &Cache, path: &str, bytes: &[u8], owner: &str) -> Node {
+    /// `owner` is a package, or `part/package`.
+    fn owner(owner: &str) -> Owner {
+        match owner.split_once('/') {
+            Some((part, package)) => Owner {
+                part: Some(name(part)),
+                package: name(package),
+            },
+            None => Owner {
+                part: None,
+                package: name(owner),
+            },
+        }
+    }
+
+    fn node(cache: &Cache, path: &str, bytes: &[u8], owner_name: &str) -> Node {
         Node {
             path: TreePath::parse(path).unwrap(),
             blob: cache.store_bytes(bytes, None).unwrap(),
             mode: 0o644,
-            owner: name(owner),
+            owner: owner(owner_name),
         }
     }
 
@@ -333,7 +370,7 @@ mod tests {
         )
         .unwrap();
         let file = tree.files().next().unwrap();
-        assert_eq!(file.owner.as_str(), "two");
+        assert_eq!(file.owner.to_string(), "two");
         assert_eq!(tree.notices().len(), 2);
     }
 
@@ -360,6 +397,30 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("one and three both place /a"), "{error}");
+    }
+
+    #[test]
+    fn two_parts_never_place_one_path() {
+        let cache = Cache::temporary().unwrap();
+        let mut tree = Tree::new(Profile::Posix);
+        let mut add_as = |owner: &str, bytes: &[u8]| {
+            add(
+                &mut tree,
+                node(&cache, "/a", bytes, owner),
+                Collisions::Overwrite,
+            )
+        };
+        add_as("mk8/ctgp", b"1").unwrap();
+        add_as("smo/rando", b"1").expect("the same file is fine");
+        let error = add_as("smo/other", b"2").unwrap_err();
+        assert!(
+            error.contains("mk8 › ctgp and smo › other both place /a")
+                && error.contains("Two parts never place one path"),
+            "{error}"
+        );
+        let error = add_as("hekate", b"2").unwrap_err();
+        assert!(error.contains("mk8 › ctgp and hekate"), "{error}");
+        add_as("mk8/config", b"3").expect("one part follows `collisions`");
     }
 
     #[test]
@@ -428,7 +489,7 @@ mod tests {
             )
             .is_err()
         );
-        tree.add_folder(&TreePath::parse("/c").unwrap(), &name("one"))
+        tree.add_folder(&TreePath::parse("/c").unwrap(), &owner("one"))
             .unwrap();
         assert!(
             add(

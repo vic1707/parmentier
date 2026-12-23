@@ -9,6 +9,8 @@ use crate::hash::Sha256;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Location {
     pub target: Option<String>,
+    /// The part of the target holding the package.
+    pub part: Option<String>,
     /// The target key holding the package, when it is not `packages`.
     pub key: Option<String>,
     pub package: Option<String>,
@@ -30,6 +32,11 @@ impl Location {
 
     pub fn target(mut self, target: impl fmt::Display) -> Self {
         self.target = Some(target.to_string());
+        self
+    }
+
+    pub fn part(mut self, part: impl fmt::Display) -> Self {
+        self.part = Some(part.to_string());
         self
     }
 
@@ -64,6 +71,7 @@ impl Location {
             }
         };
         fill(&mut self.target, &outer.target);
+        fill(&mut self.part, &outer.part);
         fill(&mut self.key, &outer.key);
         fill(&mut self.package, &outer.package);
         fill(&mut self.file, &outer.file);
@@ -73,13 +81,20 @@ impl Location {
         }
     }
 
-    /// The target, package and file, as `sd › hekate`, without the line.
+    /// The target, part, package and file, as `sd › mk8 › ctgp-dx`, without
+    /// the line.
     pub fn place(&self) -> String {
-        let parts: Vec<&str> = [&self.target, &self.key, &self.package, &self.file]
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
+        let parts: Vec<&str> = [
+            &self.target,
+            &self.part,
+            &self.key,
+            &self.package,
+            &self.file,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
         parts.join(" › ")
     }
 

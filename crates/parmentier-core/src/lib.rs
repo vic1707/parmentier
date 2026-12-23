@@ -274,8 +274,12 @@ fn identity(plan: &Plan, blobs: &BTreeMap<JobKey, Blob>) -> Sha256 {
                         "post": hook(package.post.as_ref()),
                         "check": hook(package.check.as_ref()),
                     });
-                    // Only a package with derived files names them, so other
-                    // builds keep their identity.
+                    // Only a package in a part names it, and only one with
+                    // derived files names them, so other builds keep their
+                    // identity.
+                    if let Some(part) = &package.part {
+                        package_json["part"] = json!(part.as_str());
+                    }
                     if !package.derived.is_empty() {
                         let derived: Vec<_> = package
                             .derived

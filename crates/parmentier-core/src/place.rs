@@ -9,8 +9,8 @@ use crate::{
     error::{ErrorKind, Result},
     hooks::Hooks,
     plan::{DerivedPlan, JobKey, Op, Placement, TargetPlan},
-    recipe::{Limits, Name, op::Extracted, path::TreePath},
-    tree::{Node, Tree},
+    recipe::{Limits, op::Extracted, path::TreePath},
+    tree::{Node, Owner, Tree},
 };
 
 /// Lists archives once each, however many packages read them.
@@ -67,10 +67,11 @@ pub(crate) fn place(
 ) -> Result<Tree> {
     let mut tree = Tree::new(target.profile);
     for package in &target.packages {
+        let owner = package.owner();
         for placement in &package.placements {
             let mut placer = Placer {
                 tree: &mut tree,
-                owner: &package.name,
+                owner: &owner,
                 policy: package.collisions,
                 readers,
                 hooks,
@@ -82,7 +83,7 @@ pub(crate) fn place(
         for derived in &package.derived {
             let mut placer = Placer {
                 tree: &mut tree,
-                owner: &package.name,
+                owner: &owner,
                 policy: package.collisions,
                 readers,
                 hooks,
@@ -97,7 +98,7 @@ pub(crate) fn place(
 
 struct Placer<'a> {
     tree: &'a mut Tree,
-    owner: &'a Name,
+    owner: &'a Owner,
     policy: crate::recipe::Collisions,
     readers: &'a mut Readers,
     hooks: &'a Hooks<'a>,

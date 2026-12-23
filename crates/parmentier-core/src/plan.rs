@@ -16,7 +16,7 @@ use crate::{
     hash::Sha256,
     profile::Profile,
     recipe::{
-        Collisions, Entry, Limits, Name, Recipe,
+        Collisions, Entries, Entry, Generated, Limits, Name, Recipe,
         hook::Hook,
         op::{Extract, Folder},
         package::{self, Archive, Main, Package, Source},
@@ -24,6 +24,7 @@ use crate::{
         source::{ArchivePath, DriveId, GithubAsset, GithubFile, GithubTree, HttpsUrl, LocalPath},
     },
     sys,
+    tree::Owner,
 };
 
 /// Everything a build does, before anything is fetched.
@@ -88,6 +89,8 @@ pub struct TargetPlan {
 #[derive(Clone, Debug)]
 pub struct PackagePlan {
     pub name: Name,
+    /// The part of the target holding the package.
+    pub part: Option<Name>,
     pub at: Location,
     /// The main source first, then `files` in order.
     pub placements: Vec<Placement>,
@@ -101,6 +104,16 @@ pub struct PackagePlan {
     pub place: Option<Arc<dyn Place>>,
     /// Files a Generator derives, placed after `placements`.
     pub derived: Vec<DerivedPlan>,
+}
+
+impl PackagePlan {
+    /// What owns the files the package places.
+    pub fn owner(&self) -> Owner {
+        Owner {
+            part: self.part.clone(),
+            package: self.name.clone(),
+        }
+    }
 }
 
 /// Files a Generator derives from its inputs.
@@ -229,46 +242,27 @@ pub fn plan<G>(recipe: &Recipe<G>, base: &Path, only: Option<&str>) -> Result<Pl
     for target in targets {
         let at = target.pos.on(&Location::default()).target(&target.key);
         let (profile, collisions) = (target.value.profile, target.value.collisions);
-        let mut packages = Vec::new();
-        for package in target
-            .value
-            .packages
-            .iter()
-            .flat_map(|packages| packages.iter())
-        {
-            let at = package.pos.on(&at).package(&package.key);
-            let main = package.value.main.0.as_ref();
-            let main = main
-                .map(|main| planner.main(main, at.clone()))
-                .transpose()?;
-            let shape = Shape {
-                profile,
-                collisions,
-                root: &DirPath::ROOT,
-                place: None,
-            };
-            packages.push(planner.package(&package.key, &package.value, main, &shape, &at)?);
-        }
-        for generated in &target.value.generated {
-            let at = generated.pos.on(&at).key(generated.settings.key());
-            let mut cx = PlanCx {
-                planner: &mut planner,
-                target: &target.key,
-                profile,
-                collisions,
-                at: at.clone(),
-            };
-            packages.extend(
-                generated
-                    .settings
-                    .plan(&mut cx)
-                    .map_err(|error| error.at(&at))?,
-            );
+        let mut held = Held {
+            planner: &mut planner,
+            target: &target.key,
+            profile,
+            collisions,
+        };
+        let mut packages =
+            held.packages(target.value.packages.as_ref(), &target.value.generated, &at)?;
+        for part in target.value.parts.iter().flat_map(|parts| parts.iter()) {
+            let at = part.pos.on(&at).part(&part.key);
+            let planned =
+                held.packages(part.value.packages.as_ref(), &part.value.generated, &at)?;
+            packages.extend(planned.into_iter().map(|package| PackagePlan {
+                part: Some(part.key.clone()),
+                ..package
+            }));
         }
         let mut names = BTreeSet::new();
         if let Some(twice) = packages.iter().find(|package| !names.insert(&package.name)) {
             return Err(recipe_error(format!(
-                "two packages are named {}: a target's package names differ",
+                "two packages are named {}: a target's package names differ, its parts' too",
                 twice.name
             ))
             .at(&twice.at));
@@ -284,6 +278,60 @@ pub fn plan<G>(recipe: &Recipe<G>, base: &Path, only: Option<&str>) -> Result<Pl
         jobs: planner.jobs,
         targets: planned,
     })
+}
+
+/// A target, while its packages and its parts' are planned.
+struct Held<'a> {
+    planner: &'a mut Planner,
+    target: &'a Name,
+    profile: Profile,
+    collisions: Collisions,
+}
+
+impl Held<'_> {
+    /// The packages of a target or a part, then its Generators'.
+    fn packages(
+        &mut self,
+        packages: Option<&Entries<Name, Package>>,
+        generated: &[Generated],
+        at: &Location,
+    ) -> Result<Vec<PackagePlan>> {
+        let mut planned = Vec::new();
+        for package in packages.iter().flat_map(|packages| packages.iter()) {
+            let at = package.pos.on(at).package(&package.key);
+            let main = package.value.main.0.as_ref();
+            let main = main
+                .map(|main| self.planner.main(main, at.clone()))
+                .transpose()?;
+            let shape = Shape {
+                profile: self.profile,
+                collisions: self.collisions,
+                root: &DirPath::ROOT,
+                place: None,
+            };
+            planned.push(
+                self.planner
+                    .package(&package.key, &package.value, main, &shape, &at)?,
+            );
+        }
+        for generated in generated {
+            let at = generated.pos.on(at).key(generated.settings.key());
+            let mut cx = PlanCx {
+                planner: self.planner,
+                target: self.target,
+                profile: self.profile,
+                collisions: self.collisions,
+                at: at.clone(),
+            };
+            planned.extend(
+                generated
+                    .settings
+                    .plan(&mut cx)
+                    .map_err(|error| error.at(&at))?,
+            );
+        }
+        Ok(planned)
+    }
 }
 
 fn recipe_error(message: String) -> crate::Error {
@@ -323,6 +371,7 @@ impl PlanCx<'_> {
         }
         Ok(PackagePlan {
             name: name.clone(),
+            part: None,
             at,
             placements,
             collisions: self.collisions,
@@ -349,6 +398,7 @@ impl PlanCx<'_> {
             .collect::<Result<Vec<_>>>()?;
         Ok(PackagePlan {
             name: name.clone(),
+            part: None,
             at: at.clone(),
             placements: Vec::new(),
             collisions: self.collisions,
@@ -447,6 +497,7 @@ impl Planner {
         }
         Ok(PackagePlan {
             name: name.clone(),
+            part: None,
             at: at.clone(),
             placements,
             collisions: package.collisions.unwrap_or(shape.collisions),

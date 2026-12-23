@@ -107,6 +107,20 @@ impl Workspace {
         self.build_with("", "posix", packages, &network, Some(lock))
     }
 
+    /// Builds the recipe `text`, offline: all its targets.
+    pub fn build_text(&self, text: &str) -> parmentier_core::Result<Report> {
+        let recipe = Recipe::parse(text)?;
+        let options = Options {
+            base: self.dir.path(),
+            target: None,
+            cache: &self.cache,
+            network: Network::Offline,
+            observer: &self.notices,
+            lock: None,
+        };
+        parmentier_core::build(&recipe, &self.out(), &options)
+    }
+
     /// The recipe of a target `t` holding `packages`.
     pub fn recipe(&self, packages: &str) -> Recipe {
         Recipe::parse(&Self::text("", "posix", packages)).unwrap()

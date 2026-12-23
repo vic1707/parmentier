@@ -270,7 +270,21 @@ fn errors_inside_apps_keep_their_line() {
     .unwrap_err();
     assert_eq!(
         error,
-        "line 7: unknown key `appz`: a target takes profile, collisions, packages, apps, motd, joined; your own keys start with x-"
+        "line 7: unknown key `appz`: a target takes profile, collisions, packages, parts, apps, motd, joined; your own keys start with x-"
+    );
+    // A part takes the Generators' keys, and names its packages.
+    let error = build(
+        "  sd:\n    profile: fat32\n    parts:\n      wii:\n        apps:\n          cleanrip: {path: cleanrip.zip}\n          Bad: {path: cleanrip.zip}\n",
+    )
+    .unwrap_err();
+    assert!(error.starts_with("line 9: "), "{error}");
+    let error = build(
+        "  sd:\n    profile: fat32\n    packages:\n      cleanrip: {inline: a, to: /a}\n    parts:\n      wii:\n        apps:\n          cleanrip: {path: cleanrip.zip}\n",
+    )
+    .unwrap_err();
+    assert!(
+        error.starts_with("sd › wii › apps › cleanrip (line 10): two packages are named cleanrip"),
+        "{error}"
     );
     // An app takes your own keys too.
     build("  sd:\n    profile: fat32\n    apps:\n      cleanrip: {path: cleanrip.zip, x-version: 2.1.0}\n")
@@ -304,8 +318,14 @@ fn the_schema_holds_apps() {
     assert!(schema["$defs"]["App"]["properties"]["folder"].is_object());
     assert_eq!(
         target["anyOf"],
+        serde_json::json!([{"required": ["packages"]}, {"required": ["parts"]}, {"required": ["apps"]}])
+    );
+    let part = &schema["$defs"]["Part"];
+    assert_eq!(
+        part["anyOf"],
         serde_json::json!([{"required": ["packages"]}, {"required": ["apps"]}])
     );
+    assert!(part["properties"]["apps"].is_object(), "{part:#}");
     let accepted = [
         recipe("x: {path: a.zip}"),
         recipe("x: {path: a.zip, folder: '*/apps/x'}"),

@@ -16,7 +16,7 @@ use nnn::{NNNewType as _, nnn};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{
     Deserialize, Deserializer, Serialize,
-    de::{self, DeserializeOwned, MapAccess, Visitor},
+    de::{self, DeserializeOwned, DeserializeSeed, MapAccess, Visitor},
 };
 use serde_json::json;
 use serde_saphyr::Spanned;
@@ -99,18 +99,31 @@ where
     V: DeserializeOwned,
 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(EntriesVisitor(PhantomData))
+        EntriesSeed(PhantomData, PhantomData::<V>).deserialize(deserializer)
     }
 }
 
-struct EntriesVisitor<K, V>(PhantomData<(K, V)>);
+/// Reads [`Entries`] whose values `S` reads.
+struct EntriesSeed<K, S>(PhantomData<K>, S);
 
-impl<'de, K, V> Visitor<'de> for EntriesVisitor<K, V>
+impl<'de, K, S> DeserializeSeed<'de> for EntriesSeed<K, S>
 where
     K: DeserializeOwned + Ord + Clone + fmt::Display,
-    V: DeserializeOwned,
+    S: DeserializeSeed<'de> + Clone,
 {
-    type Value = Entries<K, V>;
+    type Value = Entries<K, S::Value>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de, K, S> Visitor<'de> for EntriesSeed<K, S>
+where
+    K: DeserializeOwned + Ord + Clone + fmt::Display,
+    S: DeserializeSeed<'de> + Clone,
+{
+    type Value = Entries<K, S::Value>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("a mapping")
@@ -123,7 +136,7 @@ where
             if !seen.insert(key.value.clone()) {
                 return Err(de::Error::custom(format!("{} is listed twice", key.value)));
             }
-            let value = map.next_value::<V>()?;
+            let value = map.next_value_seed(self.1.clone())?;
             entries.push(Entry {
                 pos: Pos::of(&key),
                 key: key.value,
@@ -309,7 +322,8 @@ pub struct Recipe<G = ()> {
 pub struct Target<G = ()> {
     /// The filesystem the tree is for: its path rules and size limits.
     pub profile: Profile,
-    /// What happens when two packages place the same path. Default: overwrite.
+    /// What happens when two packages place the same path. Default:
+    /// overwrite. Two parts placing one path is always an error.
     #[schemars(default)]
     pub collisions: Collisions,
     /// The packages, by name, placed in the order written.
@@ -317,8 +331,45 @@ pub struct Target<G = ()> {
     pub packages: Option<Entries<Name, Package>>,
     // The Generators' keys, in the order written. Their packages come after
     // `packages`.
-    #[schemars(flatten, with = "GeneratorKeys<G>")]
+    #[schemars(flatten, with = "GeneratorKeys<G, Target>")]
     pub generated: Vec<Generated>,
+    /// Named groups of packages that go in the same tree, after the
+    /// target's own, such as the files of one game.
+    #[schemars(transform = not_null, with = "Option<Entries<Name, PartSchema<G>>>")]
+    pub parts: Option<Entries<Name, Part>>,
+    #[schemars(skip)]
+    _generators: PhantomData<fn() -> G>,
+}
+
+/// A named group of a target's packages. It takes the target's profile and
+/// `collisions`, and holds no parts of its own. Its Generators' keys are
+/// read with the target's.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub packages: Option<Entries<Name, Package>>,
+    pub generated: Vec<Generated>,
+}
+
+// A part's schema, with the Generators `G`. Its doc is the schema's.
+/// A named group of a target's packages, which go in the target's tree. It
+/// takes the target's profile and `collisions`. Keys of your own start with
+/// `x-`.
+#[derive(JsonSchema)]
+#[schemars(
+    rename = "Part",
+    bound = "G: Generators",
+    deny_unknown_fields,
+    extend("patternProperties" = {"^x-": true})
+)]
+#[allow(dead_code)] // Only its schema is used.
+struct PartSchema<G> {
+    /// The packages, by name, placed in the order written. Their names differ
+    /// from those of the target's other packages.
+    #[schemars(transform = not_null)]
+    packages: Option<Entries<Name, Package>>,
+    // The Generators' keys, in the order written, after `packages`.
+    #[schemars(flatten, with = "GeneratorKeys<G, Part>")]
+    generated: Vec<Generated>,
     #[schemars(skip)]
     _generators: PhantomData<fn() -> G>,
 }
@@ -333,6 +384,7 @@ impl<G> Target<G> {
             collisions: self.collisions,
             packages: self.packages,
             generated: self.generated,
+            parts: self.parts,
             _generators: PhantomData,
         }
     }
@@ -362,41 +414,108 @@ pub struct Generated {
 /// below the package's folder.
 pub type Packages<E> = Entries<Name, Package<Archive, E, RelativePath>>;
 
-/// A target's keys: the core's, then the Generators'.
-const TARGET_KEYS: &[&str] = &["profile", "collisions", "packages"];
+/// A target or a part: its own keys, and what it is called in errors.
+pub trait Holder {
+    const WHAT: &'static str;
+    /// Its own keys, before the Generators'.
+    const KEYS: &'static [&'static str];
+    /// Its keys that place something, before the Generators'.
+    const PLACING: &'static [&'static str];
+}
+
+impl<G> Holder for Target<G> {
+    const WHAT: &'static str = "target";
+    const KEYS: &'static [&'static str] = &["profile", "collisions", "packages", "parts"];
+    const PLACING: &'static [&'static str] = &["packages", "parts"];
+}
+
+impl Holder for Part {
+    const WHAT: &'static str = "part";
+    const KEYS: &'static [&'static str] = &["packages"];
+    const PLACING: &'static [&'static str] = &["packages"];
+}
+
+/// Every key a target or a part may hold, as read.
+struct Keys {
+    profile: Option<Profile>,
+    collisions: Option<Collisions>,
+    packages: Option<Entries<Name, Package>>,
+    generated: Vec<Generated>,
+    parts: Option<Entries<Name, Part>>,
+}
 
 impl<'de, G: Generators> Deserialize<'de> for Target<G> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(TargetVisitor(PhantomData))
+        let keys = deserializer.deserialize_map(HolderVisitor::<G, Self>(PhantomData))?;
+        Ok(Target {
+            profile: keys
+                .profile
+                .ok_or_else(|| de::Error::missing_field("profile"))?,
+            collisions: keys.collisions.unwrap_or_default(),
+            packages: keys.packages,
+            generated: keys.generated,
+            parts: keys.parts,
+            _generators: PhantomData,
+        })
     }
 }
 
-struct TargetVisitor<G>(PhantomData<G>);
+/// Reads a [`Part`] whose Generators' keys `G` reads.
+struct PartSeed<G>(PhantomData<fn() -> G>);
 
-impl<'de, G: Generators> Visitor<'de> for TargetVisitor<G> {
-    type Value = Target<G>;
+impl<G> Clone for PartSeed<G> {
+    fn clone(&self) -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<'de, G: Generators> DeserializeSeed<'de> for PartSeed<G> {
+    type Value = Part;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Part, D::Error> {
+        let keys = deserializer.deserialize_map(HolderVisitor::<G, Part>(PhantomData))?;
+        Ok(Part {
+            packages: keys.packages,
+            generated: keys.generated,
+        })
+    }
+}
+
+struct HolderVisitor<G, H>(PhantomData<(G, H)>);
+
+impl<'de, G: Generators, H: Holder> Visitor<'de> for HolderVisitor<G, H> {
+    type Value = Keys;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("a target")
+        write!(formatter, "a {}", H::WHAT)
     }
 
     /// Reads each key's value straight from the recipe, so errors inside it
     /// keep their line.
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let (mut profile, mut collisions, mut packages) = (None, None, None);
-        let mut generated = Vec::new();
-        while let Some(key) = map.next_key::<Spanned<TargetKey<G>>>()? {
+        let mut keys = Keys {
+            profile: None,
+            collisions: None,
+            packages: None,
+            generated: Vec::new(),
+            parts: None,
+        };
+        while let Some(key) = map.next_key::<Spanned<HolderKey<G, H>>>()? {
             match key.value.0.as_str() {
-                "profile" => profile = Some(map.next_value()?),
-                "collisions" => collisions = Some(map.next_value()?),
-                "packages" => packages = Some(map.next_value()?),
+                "profile" => keys.profile = Some(map.next_value()?),
+                "collisions" => keys.collisions = Some(map.next_value()?),
+                "packages" => keys.packages = Some(map.next_value()?),
+                "parts" => {
+                    let seed = EntriesSeed(PhantomData, PartSeed::<G>(PhantomData));
+                    keys.parts = Some(map.next_value_seed(seed)?);
+                }
                 own if own.starts_with("x-") => {
                     map.next_value::<de::IgnoredAny>()?;
                 }
                 other => {
-                    // Known: `TargetKey` checked it.
+                    // Known: `HolderKey` checked it.
                     if let Some(settings) = G::read(other, &mut map)? {
-                        generated.push(Generated {
+                        keys.generated.push(Generated {
                             pos: Pos::of(&key),
                             settings,
                         });
@@ -404,37 +523,44 @@ impl<'de, G: Generators> Visitor<'de> for TargetVisitor<G> {
                 }
             }
         }
-        if packages.is_none() && generated.is_empty() {
-            let keys: Vec<String> = std::iter::once("packages")
+        if keys.packages.is_none() && keys.parts.is_none() && keys.generated.is_empty() {
+            let placing: Vec<String> = H::PLACING
+                .iter()
+                .copied()
                 .chain(G::keys())
                 .map(|key| format!("`{key}`"))
                 .collect();
             return Err(de::Error::custom(format!(
-                "the target places nothing: give {}",
-                keys.join(" or ")
+                "the {} places nothing: give {}",
+                H::WHAT,
+                either(&placing)
             )));
         }
-        Ok(Target {
-            profile: profile.ok_or_else(|| de::Error::missing_field("profile"))?,
-            collisions: collisions.unwrap_or_default(),
-            packages,
-            generated,
-            _generators: PhantomData,
-        })
+        Ok(keys)
     }
 }
 
-/// A target's key, refused where it is written when the target does not
-/// take it.
-struct TargetKey<G>(String, PhantomData<G>);
+/// "a", "a or b", "a, b or c".
+fn either(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
 
-impl<'de, G: Generators> Deserialize<'de> for TargetKey<G> {
+/// A target's or a part's key, refused where it is written when it does not
+/// take it.
+struct HolderKey<G, H>(String, PhantomData<(G, H)>);
+
+impl<'de, G: Generators, H: Holder> Deserialize<'de> for HolderKey<G, H> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let key = String::deserialize(deserializer)?;
-        let keys: Vec<&str> = TARGET_KEYS.iter().copied().chain(G::keys()).collect();
+        let keys: Vec<&str> = H::KEYS.iter().copied().chain(G::keys()).collect();
         if !keys.contains(&key.as_str()) && !key.starts_with("x-") {
             return Err(de::Error::custom(format!(
-                "unknown key `{key}`: a target takes {}; your own keys start with x-",
+                "unknown key `{key}`: a {} takes {}; your own keys start with x-",
+                H::WHAT,
                 keys.join(", ")
             )));
         }
@@ -442,11 +568,11 @@ impl<'de, G: Generators> Deserialize<'de> for TargetKey<G> {
     }
 }
 
-/// The schema of the Generators' keys, flattened into a target's. A target
-/// needs `packages` or one of them.
-struct GeneratorKeys<G>(PhantomData<G>);
+/// The schema of the Generators' keys, flattened into a target's or a
+/// part's, which needs one of the keys that place something.
+struct GeneratorKeys<G, H>(PhantomData<(G, H)>);
 
-impl<G: Generators> JsonSchema for GeneratorKeys<G> {
+impl<G: Generators, H: Holder> JsonSchema for GeneratorKeys<G, H> {
     fn schema_name() -> Cow<'static, str> {
         "GeneratorKeys".into()
     }
@@ -457,10 +583,9 @@ impl<G: Generators> JsonSchema for GeneratorKeys<G> {
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let schemas = G::schemas(generator);
-        if schemas.is_empty() {
-            return json_schema!({"type": "object", "required": ["packages"]});
-        }
-        let required: Vec<serde_json::Value> = std::iter::once("packages")
+        let required: Vec<serde_json::Value> = H::PLACING
+            .iter()
+            .copied()
             .chain(schemas.iter().map(|(key, _)| *key))
             .map(|key| json!({"required": [key]}))
             .collect();
@@ -468,7 +593,19 @@ impl<G: Generators> JsonSchema for GeneratorKeys<G> {
             .into_iter()
             .map(|(key, schema)| (key.to_owned(), schema.to_value()))
             .collect();
-        json_schema!({"type": "object", "properties": properties, "anyOf": required})
+        match (properties.is_empty(), required.as_slice()) {
+            (true, [only]) => {
+                let mut schema = json_schema!({"type": "object"});
+                if let Some(required) = only.get("required") {
+                    schema.insert("required".into(), required.clone());
+                }
+                schema
+            }
+            (true, _) => json_schema!({"type": "object", "anyOf": required}),
+            (false, _) => {
+                json_schema!({"type": "object", "properties": properties, "anyOf": required})
+            }
+        }
     }
 }
 
@@ -510,12 +647,15 @@ impl<G: Generators> Recipe<G> {
         let recipe = self;
         for target in recipe.targets.iter() {
             let at = target.pos.on(&Location::default()).target(&target.key);
-            for package in target
-                .value
-                .packages
-                .iter()
-                .flat_map(|packages| packages.iter())
-            {
+            let parts = target.value.parts.iter().flat_map(|parts| parts.iter());
+            let held = std::iter::once((at.clone(), &target.value.packages))
+                .chain(parts.map(|part| (part.pos.on(&at).part(&part.key), &part.value.packages)));
+            for (at, package) in held.flat_map(|(at, packages)| {
+                packages
+                    .iter()
+                    .flat_map(|packages| packages.iter())
+                    .map(move |package| (at.clone(), package))
+            }) {
                 if !package.value.does_something() {
                     return Err(recipe_error(
                         "the package does nothing: give a source, `files`, `post` or `check`",

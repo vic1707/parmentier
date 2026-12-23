@@ -77,11 +77,12 @@ impl Hooks<'_> {
         readers: &mut Readers,
     ) -> Result<()> {
         let label = package.at.place();
+        let owner = package.owner();
         let state = RefCell::new(State {
             access,
             readers,
             cache: self.cache,
-            owner: &package.name,
+            owner: &owner,
             policy: package.collisions,
         });
         sandbox::run(
