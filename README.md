@@ -224,7 +224,11 @@ nyx-ini:
 ```
 
 parmentier does nothing on its own to a card: no cleaning macOS's `._*` and
-`.DS_Store` files unless `--prune` is asked, no clearing the archive bit. A
+`.DS_Store` files unless `--prune` is asked, no clearing the archive bit. The
+exception is its own: on FAT32 and exFAT, macOS writes a `._` file beside
+every file and folder a program writes, to hold an extended attribute it
+gives them all and lets no one remove (`com.apple.provenance`). `sync`
+removes those beside what it wrote. A
 folder the recipe dropped is removed only once empty.
 
 ## Progress
