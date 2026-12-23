@@ -13,6 +13,9 @@ pub(crate) fn options() -> serde_saphyr::Options {
         reject_unsupported_tags: true,
         strict_booleans: true,
         no_schema: true,
+        // A !!binary scalar is read as its base64 text: an x- key may hold any
+        // bytes, as sops prints them, and inline_xz takes base64 as is.
+        ignore_binary_tag_for_string: true,
         with_snippet: false,
         budget: serde_saphyr::budget! {
             max_events: 200_000,

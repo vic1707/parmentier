@@ -164,6 +164,29 @@ fn unknown_keys_are_named_first() {
 }
 
 #[test]
+fn binary_scalars_are_read_as_their_base64() {
+    // `/w==` is the byte 0xFF, which no text holds.
+    let recipe = Recipe::parse(
+        "parmentier: 1
+x-firmware: !!binary /w==
+targets:
+  sd:
+    profile: posix
+    packages:
+      a: {inline_xz: !!binary /Td6WFoAAATm1rRGAgAhARYA, to: /a}",
+    );
+    let recipe = recipe.unwrap();
+    let Some(Main::InlineXz { inline_xz, .. }) = &packages(&recipe)[0].value.main.0 else {
+        panic!("a is inline_xz");
+    };
+    // xz's magic, its stream flags and their CRC, then a block header's start.
+    assert_eq!(
+        inline_xz.as_slice(),
+        b"\xfd7zXZ\0\0\x04\xe6\xd6\xb4\x46\x02\0\x21\x01\x16\0"
+    );
+}
+
+#[test]
 fn x_keys_are_the_recipes_targets_and_packages_own() {
     let recipe = Recipe::parse(
         "parmentier: 1
