@@ -1015,7 +1015,7 @@ Nothing else exists in a script's environment:
 
 - `tree:read(p)`, `tree:write(p, s)`, `tree:copy(a, b)`, `tree:remove(p)`,
   `tree:rename(a, b)`, `tree:exists(p)`, `tree:glob(pattern)`, `tree:size(p)`,
-  `tree:mode(p [, m])`, `tree:owner(p)`. Every path is parsed as a `TreePath`,
+  `tree:mode(p [, m])`, `tree:owner(p)` (the package's name). Every path is parsed as a `TreePath`,
   so `..` is refused, and `/etc/passwd` is a path of the tree, not of the host.
   `glob` returns the files' paths, sorted, ignoring case on FAT profiles.
   `remove` and `rename` take files and folders. `mode` takes permission bits,
@@ -1567,6 +1567,7 @@ Answers so far. Any of them can be reopened.
 | M3  | Card and recipe disagree          | The manifest is the last state both agreed on. Only the recipe changed: replaced. Only the card changed: kept, and said. Both changed, or dropped by the recipe and changed on the card, or an unowned file in the way: a conflict, and `sync` stops before writing. `parm diff RECIPE CARD` lists the states by part and package, `--content` adds unified diffs of text files (`similar`, Apache-2.0). `--take recipe\|card` settles all conflicts, `--take recipe:PATH` one. A file settled for the card is not reported again until the recipe changes it. |
 | M3  | What `sync` prints                | The changes by package ("sphaira 1.1.4 → 1.1.5: 2 files replaced", with `x-version`), then it makes them without asking. `-q` prints only the totals, `-v` every file. `--dry-run` only prints. |
 | M3  | An asset without a digest         | Not asked, decided while building the lock: a release asset GitHub states no SHA-256 for, with none in the recipe, is locked with the SHA-256 of its first download, and a notice says so. Without a lock, it still needs a `sha256` in the recipe. Open to change. |
+| M3  | Parts, as built                   | Not asked, decided while building parts. A part's packages come after the target's own and its Generators'. Package names differ across the whole target, parts included, so `parm update NAME` and hooks name one package. Two parts placing the same file (same bytes and mode) is fine, as with `collisions: error`. `tree:owner(p)` gives the package's name, without its part. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 

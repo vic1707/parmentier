@@ -49,10 +49,25 @@ targets:
             url: https://nintendohomebrew.com/assets/emummc.txt
             sha256: 51c031bbde08df34bd8ebc859b9bb8b635cd406d9fb57f83f17b25b88fdc04b1
         post: tree:copy("/atmosphere/hosts/emummc.txt", "/atmosphere/hosts/sysmmc.txt")
+    parts:
+      mk8:                         # a game's files, on the same card
+        packages:
+          ctgp-dx:
+            google_drive: 1ZI7vtjWWDpxB83WZhK5gbdr1kciom_ZS
+            sha256: afa383df7a616ecb10f3ffdb1bdb3a306d2b17c0cd3a5d746c1f3eb125209841
+            unpack: /
 ```
 
-A target is a tree to build. Its packages are placed in the order written.
-A package has a main source and its placement, extra `files`, and hooks.
+A target is a tree to build, such as a card. Its packages are placed in the
+order written. A package has a main source and its placement, extra `files`,
+and hooks.
+
+A target's `parts` group its packages, say by game, and go in the target's
+tree after its own packages. A part takes packages, a Generator's keys and
+`x-` keys; it uses the target's profile and `collisions`. Package names differ
+across the whole target. Two parts, or a part and the target, never place one
+path: a different file there is an error, whatever `collisions` says.
+Errors and hooks' logs name the part: `sd › mk8 › ctgp-dx`.
 
 **Sources.** `path` for a local file, relative to the recipe. `url` for an
 HTTPS download, which needs `sha256`. `inline` for text, `inline_b64` and
@@ -81,8 +96,8 @@ Switch card. [`schema/parmentier.schema.json`](schema/parmentier.schema.json)
 lets editors check recipes as you type; `parm schema` prints it.
 
 Keys of your own, such as notes, YAML anchors or a package's version, start
-with `x-`. The recipe's top level, targets and packages take them, and
-parmentier ignores them.
+with `x-`. The recipe's top level, targets, parts and packages take them,
+and parmentier ignores them.
 
 ## The cache
 
@@ -120,8 +135,8 @@ receiving` line comes every 10 seconds.
 
 ## Errors
 
-Errors name the target, the package and the recipe's line, and show that
-line:
+Errors name the target, the part, the package and the recipe's line, and
+show that line:
 
 ```
 error: /a:b: "a:b" holds ':', which FAT32 cannot store
