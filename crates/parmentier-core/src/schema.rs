@@ -73,6 +73,7 @@ mod tests {
             "a: {post: 'log.info(1)'}".to_owned(),
             "a: {inline: hi, to: /a, x-version: 1.1.1, x-note: {by: hand}}".to_owned(),
             "a: {x-note: b, post: x}".to_owned(),
+            "a: {inline: hi, to: /a, x-version: 2.1}".to_owned(),
             "a: {path: a.zip, unpack: /, transform: {path: t.luau}, check: x}".to_owned(),
         ]
         .map(|packages| recipe(&packages))
@@ -231,6 +232,10 @@ mod tests {
             (
                 "unknown key in files",
                 "a: {files: {/a: {path: a, x-note: b}}}".to_owned(),
+            ),
+            (
+                "a version that is a mapping",
+                "a: {inline: hi, to: /a, x-version: {by: hand}}".to_owned(),
             ),
             (
                 "unknown key with no source",

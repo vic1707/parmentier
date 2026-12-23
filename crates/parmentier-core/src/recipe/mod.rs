@@ -66,7 +66,7 @@ fn is_name(text: &str) -> bool {
 /// A target or package name: lower-case ASCII letters, digits, `-`, `_` and
 /// `+`, starting with a letter or digit, at most 64 of them.
 #[nnn(
-    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, JsonSchema, derive_more::Display),
     nnn_derive(TryFrom, Deref),
     validators(
         max_length_or_eq = 64 => "a name is at most 64 characters",

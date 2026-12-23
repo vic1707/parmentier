@@ -152,6 +152,9 @@ pub enum ErrorKind {
     Offline(String),
     #[error("{0}")]
     Cache(String),
+    /// A card cannot be compared or synced.
+    #[error("{0}")]
+    Card(String),
     /// The lockfile cannot be read, or lacks what `--locked` needs.
     #[error("{0}")]
     Lock(String),

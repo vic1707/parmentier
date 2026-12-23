@@ -7,6 +7,7 @@
 pub mod archive;
 pub mod blob;
 pub mod cache;
+pub mod card;
 pub mod error;
 pub mod fetch;
 pub mod generator;
@@ -109,6 +110,46 @@ pub fn check<G>(recipe: &Recipe<G>, base: &Path, target: Option<&str>) -> Result
 /// Builds the recipe into `output`, which must not exist.
 pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Result<Report> {
     publish::check_output(output)?;
+    let mut built = trees(recipe, options)?;
+    options
+        .observer
+        .progress(&format!("writing {}", output.display()));
+    let staging = publish::Staging::new(output)?;
+    match (options.target, built.targets.as_slice()) {
+        (Some(_), [(_, tree)]) => {
+            materialize::materialize(tree, staging.path(), &mut built.readers)?;
+        }
+        _ => {
+            for (target, tree) in &built.targets {
+                let folder = staging.path().join(target.name.as_str());
+                std::fs::create_dir(&folder).map_err(|error| error::write(&folder, error))?;
+                materialize::materialize(tree, &folder, &mut built.readers)?;
+            }
+        }
+    }
+    staging.publish()?;
+    Ok(Report {
+        identity: built.identity,
+        targets: built
+            .targets
+            .into_iter()
+            .map(|(target, _)| target.name)
+            .collect(),
+        lock: built.locked,
+    })
+}
+
+/// The valid trees of a recipe, not yet written.
+pub(crate) struct Built {
+    pub identity: Sha256,
+    pub locked: Locked,
+    pub readers: Readers,
+    pub targets: Vec<(plan::TargetPlan, tree::Tree)>,
+}
+
+/// Plans, fetches, places, runs the hooks and validates: everything a
+/// build does but write.
+pub(crate) fn trees<G>(recipe: &Recipe<G>, options: &Options<'_>) -> Result<Built> {
     let plan = plan::plan(recipe, options.base, options.target)?;
     let (blobs, locked) = fetch::fetch(
         &plan,
@@ -126,7 +167,7 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
         observer: options.observer,
         identity,
     };
-    let mut trees = Vec::new();
+    let mut targets = Vec::new();
     for target in &plan.targets {
         let at = Location::default().target(&target.name);
         options
@@ -157,27 +198,13 @@ pub fn build<G>(recipe: &Recipe<G>, output: &Path, options: &Options<'_>) -> Res
                 .observer
                 .notice(&format!("{}: {notice}", target.name));
         }
-        trees.push((target.name.clone(), tree));
+        targets.push((target.clone(), tree));
     }
-    options
-        .observer
-        .progress(&format!("writing {}", output.display()));
-    let staging = publish::Staging::new(output)?;
-    match (options.target, trees.as_slice()) {
-        (Some(_), [(_, tree)]) => materialize::materialize(tree, staging.path(), &mut readers)?,
-        _ => {
-            for (name, tree) in &trees {
-                let folder = staging.path().join(name.as_str());
-                std::fs::create_dir(&folder).map_err(|error| error::write(&folder, error))?;
-                materialize::materialize(tree, &folder, &mut readers)?;
-            }
-        }
-    }
-    staging.publish()?;
-    Ok(Report {
+    Ok(Built {
         identity,
-        targets: trees.into_iter().map(|(name, _)| name).collect(),
-        lock: locked,
+        locked,
+        readers,
+        targets,
     })
 }
 

@@ -91,6 +91,8 @@ pub struct PackagePlan {
     pub name: Name,
     /// The part of the target holding the package.
     pub part: Option<Name>,
+    /// The package's `x-version`.
+    pub version: Option<String>,
     pub at: Location,
     /// The main source first, then `files` in order.
     pub placements: Vec<Placement>,
@@ -372,6 +374,7 @@ impl PlanCx<'_> {
         Ok(PackagePlan {
             name: name.clone(),
             part: None,
+            version: None,
             at,
             placements,
             collisions: self.collisions,
@@ -399,6 +402,7 @@ impl PlanCx<'_> {
         Ok(PackagePlan {
             name: name.clone(),
             part: None,
+            version: None,
             at: at.clone(),
             placements: Vec::new(),
             collisions: self.collisions,
@@ -501,6 +505,7 @@ impl Planner {
             at: at.clone(),
             placements,
             collisions: package.collisions.unwrap_or(shape.collisions),
+            version: package.version.as_ref().map(ToString::to_string),
             post: self.hook(package.post.as_ref(), Point::Post, at)?,
             check: self.hook(package.check.as_ref(), Point::Check, at)?,
             place: shape.place.clone(),

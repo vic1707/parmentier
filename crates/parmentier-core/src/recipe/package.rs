@@ -63,6 +63,27 @@ pub struct Package<M = Main, E = NoKeys, F = FilePath> {
     pub check: Option<Hook>,
     /// The collision policy for this package's files, instead of the target's.
     pub collisions: Option<Collisions>,
+    /// Your version of the package, such as 1.1.5, which `parm diff` and
+    /// `parm sync` show.
+    #[serde(rename = "x-version")]
+    pub version: Option<PackageVersion>,
+}
+
+/// A package's version as written: text, or a number such as 2.1.
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(untagged, expecting = "a version, such as 1.1.5")]
+pub enum PackageVersion {
+    Text(String),
+    Number(serde_json::Number),
+}
+
+impl std::fmt::Display for PackageVersion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(text) => formatter.write_str(text),
+            Self::Number(number) => write!(formatter, "{number}"),
+        }
+    }
 }
 
 impl<M, E, F> Package<M, E, F> {
