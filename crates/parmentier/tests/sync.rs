@@ -53,6 +53,15 @@ fn sync_tells_the_recipe_s_changes_from_the_card_s() {
     assert!(ok);
     assert_eq!(
         out,
+        "sd › hekate 6.5.5: 2 added, the whole package
+sd › mk8 › ctgp-dx: 1 added, the whole package
+sd: 3 added
+"
+    );
+    let (ok, out, _) = parm(dir, &["diff", "r.yml", "card", "-v"]);
+    assert!(ok);
+    assert_eq!(
+        out,
         "sd › hekate 6.5.5: 2 added
   add /bootloader/hekate_ipl.ini
   add /payload.bin
@@ -61,6 +70,9 @@ sd › mk8 › ctgp-dx: 1 added
 sd: 3 added
 "
     );
+    let (ok, out, _) = parm(dir, &["diff", "r.yml", "card", "-q"]);
+    assert!(ok);
+    assert_eq!(out, "sd: 3 added\n");
     let (ok, _, err) = parm(dir, &["sync", "r.yml", "card", "--dry-run"]);
     assert!(ok && err.contains("dry run"), "{err}");
     assert!(!dir.join("card/payload.bin").exists());
@@ -108,7 +120,11 @@ sd: 3 added
     assert!(ok, "{err}");
     assert_eq!(
         out,
-        "sd › hekate 6.5.5 → 6.5.6: 1 replaced, 1 kept as on the card\nsd: 1 replaced, 1 kept as on the card\n"
+        "sd › hekate 6.5.5 → 6.5.6: 1 replaced, 1 kept as on the card
+  keep /bootloader/hekate_ipl.ini: changed by the recipe and on the card, settled for the card
+  replace /payload.bin
+sd: 1 replaced, 1 kept as on the card
+"
     );
     assert_eq!(
         fs::read_to_string(dir.join("card/payload.bin")).unwrap(),
@@ -117,6 +133,16 @@ sd: 3 added
     let (ok, out, _) = parm(dir, &["diff", "r.yml", "card"]);
     assert!(ok);
     assert_eq!(out, "sd: the card holds the recipe's tree\n");
+
+    let dropped = recipe("6.5.6", "autoboot=0\\nbootwait=3", "new");
+    let dropped = &dropped[..dropped.find("    parts:").unwrap()];
+    fs::write(dir.join("dropped.yml"), dropped).unwrap();
+    let (ok, out, _) = parm(dir, &["diff", "dropped.yml", "card"]);
+    assert!(ok);
+    assert_eq!(
+        out,
+        "sd › mk8 › ctgp-dx: 1 removed, the whole package\nsd: 1 removed\n"
+    );
 
     let (ok, _, err) = parm(dir, &["sync", "r.yml", "card", "--take", "both"]);
     assert!(!ok);

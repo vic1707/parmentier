@@ -143,7 +143,9 @@ enum Command {
         base: Option<PathBuf>,
     },
     /// Compares the recipe's tree with CARD, a folder such as a mounted SD
-    /// card, and lists what `parm sync` would change there, file by file.
+    /// card, and lists what `parm sync` would change there, by package. A
+    /// folder whose files all change alike takes one line, and a package
+    /// whose files all do none: -v lists every file.
     Diff {
         /// The recipe, or - to read it from stdin.
         recipe: PathBuf,
@@ -152,6 +154,8 @@ enum Command {
         /// Shows how each changed text file differs, the card's first.
         #[arg(long)]
         content: bool,
+        #[command(flatten)]
+        levels: Levels,
         #[command(flatten)]
         card_args: CardArgs,
     },
@@ -171,12 +175,8 @@ enum Command {
         /// Prints what would change, and changes nothing.
         #[arg(long)]
         dry_run: bool,
-        /// Prints only the totals and the conflicts.
-        #[arg(short, long, conflicts_with = "verbose")]
-        quiet: bool,
-        /// Prints every file.
-        #[arg(short, long)]
-        verbose: bool,
+        #[command(flatten)]
+        levels: Levels,
         #[command(flatten)]
         card_args: CardArgs,
     },
@@ -187,6 +187,27 @@ enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
+}
+
+/// How much `parm diff` and `parm sync` print.
+#[derive(clap::Args)]
+struct Levels {
+    /// Prints only the totals and the conflicts.
+    #[arg(short, long, conflicts_with = "verbose")]
+    quiet: bool,
+    /// Prints every file, folders and whole packages too.
+    #[arg(short, long)]
+    verbose: bool,
+}
+
+impl Levels {
+    fn detail(&self, content: bool) -> card::Detail {
+        match (self.quiet, self.verbose) {
+            (true, _) => card::Detail::Totals,
+            (_, true) => card::Detail::Files { content },
+            _ => card::Detail::Short { content },
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -573,19 +594,19 @@ impl Cli {
                 recipe,
                 card,
                 content,
+                levels,
                 card_args,
             } => {
                 let mut compared =
                     Self::compare::<G>(!self.no_snippet, &recipe, &card, &card_args, false)?;
-                card::print(&mut compared.comparison, card::Detail::Files { content })
+                card::print(&mut compared.comparison, levels.detail(content))
             }
             Command::Sync {
                 recipe,
                 card,
                 take,
                 dry_run,
-                quiet,
-                verbose,
+                levels,
                 card_args,
             } => {
                 let mut compared =
@@ -593,12 +614,7 @@ impl Cli {
                 for take in &take {
                     compared.comparison.settle(take)?;
                 }
-                let detail = match (quiet, verbose) {
-                    (true, _) => card::Detail::Totals,
-                    (_, true) => card::Detail::Files { content: false },
-                    _ => card::Detail::Packages,
-                };
-                card::print(&mut compared.comparison, detail)?;
+                card::print(&mut compared.comparison, levels.detail(false))?;
                 let conflicts = compared.comparison.totals().conflicts;
                 if conflicts > 0 {
                     bail!("the card is unchanged: settle the conflicts first");
