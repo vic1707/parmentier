@@ -4,6 +4,7 @@
 //! A build runs in phases: parse, plan, fetch, place, validate, materialize
 //! and publish. Only fetch uses the network, and nothing reaches the output
 //! until the whole tree is known to be valid.
+pub mod adopt;
 pub mod archive;
 pub mod blob;
 pub mod cache;

@@ -10,7 +10,7 @@ base64 = "0.23"
 derive_more = { version = "2", features = ["display"] }
 globset = { version = "0.4.22", default-features = false }
 hex = "0.4.3"
-lzma-rust2 = { version = "0.26.0", features = ["std"] }
+lzma-rust2 = { version = "0.26.0", features = ["std", "encoder"] }
 mlua = { version = "0.12.3", features = ["luau", "serde"] }
 nnn = "1.4.0"
 rars = { version = "0.13.3", default-features = false }

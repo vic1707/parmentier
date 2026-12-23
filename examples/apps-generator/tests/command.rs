@@ -119,7 +119,7 @@ struct Host {
 #[derive(clap::Subcommand)]
 enum HostCommand {
     /// Builds the SD card.
-    Sd(parmentier::Cli),
+    Sd(Box<parmentier::Cli>),
     /// Something else the program does.
     Nand,
 }

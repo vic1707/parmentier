@@ -13,6 +13,7 @@
 //!
 //! A program with a command line of its own can nest [`Cli`] as one of its
 //! subcommands, then call [`Cli::run`] and [`report`].
+mod adopt;
 mod card;
 
 use std::{
@@ -195,6 +196,29 @@ enum Command {
         #[command(flatten)]
         card_args: CardArgs,
     },
+    /// Prints a package that places files of CARD the recipe does not, to
+    /// paste under the target's packages. Text that YAML holds exactly is
+    /// kept inline, any other file xz-compressed, unless --local.
+    Adopt {
+        /// The recipe, or - to read it from stdin.
+        recipe: PathBuf,
+        /// The card's folder.
+        card: PathBuf,
+        /// Files from the card's root, such as /bootloader/nyx.ini, or folders
+        /// whose untracked files are all adopted.
+        #[arg(required = true, value_name = "PATH")]
+        paths: Vec<String>,
+        /// Copies the files under DIR, relative to the recipe's folder (to
+        /// the current one, or --base, for a recipe from stdin), and places
+        /// them with `path`.
+        #[arg(long, value_name = "DIR")]
+        local: Option<PathBuf>,
+        /// The package's name. Default: the first file's, such as nyx-ini.
+        #[arg(long, value_parser = parse_name)]
+        name: Option<parmentier_core::recipe::Name>,
+        #[command(flatten)]
+        card_args: CardArgs,
+    },
     /// Prints the recipe's JSON Schema, for editors.
     Schema,
     /// Manages the cache named by PARMENTIER_CACHE.
@@ -202,6 +226,11 @@ enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
+}
+
+/// A package name given on the command line.
+fn parse_name(text: &str) -> Result<parmentier_core::recipe::Name, String> {
+    parmentier_core::recipe::Name::try_from(text.to_owned()).map_err(|error| error.to_string())
 }
 
 /// How much `parm diff` and `parm sync` print.
@@ -253,6 +282,8 @@ struct CardArgs {
 /// sync writes them.
 struct Compared {
     comparison: Comparison,
+    /// Where the recipe's relative paths start.
+    base: PathBuf,
     _cache: Cache,
 }
 
@@ -571,6 +602,7 @@ impl Cli {
         }
         Ok(Compared {
             comparison,
+            base,
             _cache: cache,
         })
     }
@@ -658,7 +690,9 @@ impl Cli {
                     return Ok(());
                 }
                 let printer = Printer::new();
-                let Compared { comparison, _cache } = compared;
+                let Compared {
+                    comparison, _cache, ..
+                } = compared;
                 comparison.sync(&printer, prune)?;
                 eprintln!("synced {}", card.display());
                 Ok(())
@@ -689,6 +723,26 @@ impl Cli {
                 let plan = parmentier_core::check(&recipe, &base, target.as_deref())
                     .map_err(|error| source.explain(error))?;
                 print_plan(&plan);
+                Ok(())
+            }
+            Command::Adopt {
+                recipe,
+                card,
+                paths,
+                local,
+                name,
+                card_args,
+            } => {
+                let compared =
+                    Self::compare::<G>(!self.no_snippet, &recipe, &card, &card_args, true, false)?;
+                let package = adopt::package(
+                    &compared.comparison,
+                    &compared.base,
+                    &paths,
+                    local.as_deref(),
+                    name,
+                )?;
+                print!("{package}");
                 Ok(())
             }
             Command::Schema => {

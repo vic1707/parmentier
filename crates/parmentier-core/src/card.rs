@@ -260,6 +260,13 @@ pub struct Untracked {
     on_card: PathBuf,
 }
 
+impl Untracked {
+    /// Where it is on the card.
+    pub fn on_card(&self) -> &Path {
+        &self.on_card
+    }
+}
+
 /// How many files a sync changed, or would.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
@@ -726,6 +733,42 @@ impl Comparison {
     /// none unless [`Look::untracked`].
     pub fn untracked(&self) -> &[Untracked] {
         self.untracked.as_deref().unwrap_or_default()
+    }
+
+    /// The untracked files `path` names, from the card's root: the file, or
+    /// those under the folder. The comparison must have looked for them.
+    pub fn untracked_at(&self, path: &str) -> Result<Vec<&Untracked>> {
+        if !path.starts_with('/') {
+            return Err(ErrorKind::Card(format!(
+                "{path} is not from the card's root: start it with /"
+            ))
+            .into());
+        }
+        let wanted = self.profile.fold_text(path.trim_end_matches('/'));
+        let under = format!("{wanted}/");
+        let found: Vec<&Untracked> = self
+            .untracked()
+            .iter()
+            .filter(|untracked| {
+                let folded = self.profile.fold_text(&untracked.path);
+                !untracked.folder && (folded == wanted || folded.starts_with(&under))
+            })
+            .collect();
+        if found.is_empty() {
+            let known = self
+                .files
+                .iter()
+                .any(|file| self.profile.fold(&file.path) == wanted);
+            let why = if known {
+                format!("{path} is the recipe's, or a sync placed it")
+            } else {
+                format!(
+                    "no untracked file at {path}: the card does not hold it, or the target's ignore covers it"
+                )
+            };
+            return Err(ErrorKind::Card(why).into());
+        }
+        Ok(found)
     }
 
     /// Every file of the tree or of the manifest, sorted by path.

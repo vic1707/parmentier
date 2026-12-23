@@ -225,3 +225,110 @@ sd: 1 missing, 3 untracked
     assert!(ok);
     assert_eq!(out, "sd: the card holds the recipe's tree\n");
 }
+
+#[test]
+fn adopt_prints_a_package_for_the_card_s_files() {
+    let work = TempDir::new().unwrap();
+    let dir = work.path();
+    let mut recipe = "parmentier: 1
+targets:
+  sd:
+    profile: fat32
+    ignore: [/Nintendo]
+    packages:
+      hekate: {inline: hekate, to: /payload.bin}
+"
+    .to_owned();
+    fs::write(dir.join("r.yml"), &recipe).unwrap();
+    let big = vec![b'x'; 65 * 1024];
+    for (path, bytes) in [
+        (
+            "card/bootloader/nyx.ini",
+            &b"[config]\r\nthemecolor=167\r\n"[..],
+        ),
+        ("card/bootloader/res/icon.bin", b"\x00\x01\x02"),
+        ("card/Nintendo/save", b"save"),
+        ("card/big.txt", &big),
+    ] {
+        fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        fs::write(dir.join(path), bytes).unwrap();
+    }
+
+    let (ok, out, err) = parm(dir, &["adopt", "r.yml", "card", "/BootLoader/nyx.ini"]);
+    assert!(ok, "{err}");
+    assert_eq!(
+        out,
+        "nyx-ini:
+    files:
+        /bootloader/nyx.ini:
+            inline: |
+                [config]
+                themecolor=167
+            newline: crlf
+"
+    );
+    // Pasted under the target's packages, it places the card's file.
+    for line in out.lines() {
+        recipe.push_str(&format!("      {line}\n"));
+    }
+    fs::write(dir.join("r.yml"), &recipe).unwrap();
+    let (ok, out, err) = parm(dir, &["diff", "r.yml", "card", "--untracked"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("sd › nyx-ini: in place (1 file)\n"), "{out}");
+    assert!(!out.contains("nyx.ini"), "{out}");
+
+    // A folder adopts its untracked files; --local copies them.
+    let (ok, out, err) = parm(
+        dir,
+        &[
+            "adopt",
+            "r.yml",
+            "card",
+            "/bootloader/",
+            "--local",
+            "files",
+            "--name",
+            "nyx",
+        ],
+    );
+    assert!(ok, "{err}");
+    assert_eq!(
+        out,
+        "nyx:
+    files:
+        /bootloader/res/icon.bin:
+            path: files/bootloader/res/icon.bin
+"
+    );
+    assert_eq!(
+        fs::read(dir.join("files/bootloader/res/icon.bin")).unwrap(),
+        b"\x00\x01\x02"
+    );
+    fs::write(dir.join("files/bootloader/res/icon.bin"), "other").unwrap();
+    let (ok, _, err) = parm(
+        dir,
+        &["adopt", "r.yml", "card", "/bootloader", "--local", "files"],
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("differs from the card's /bootloader/res/icon.bin"),
+        "{err}"
+    );
+
+    for (path, error) in [
+        (
+            "/payload.bin",
+            "/payload.bin is the recipe's, or a sync placed it",
+        ),
+        ("/Nintendo/save", "no untracked file at /Nintendo/save"),
+        ("big.txt", "big.txt is not from the card's root"),
+        (
+            "/big.txt",
+            "/big.txt holds 66560 bytes, more than a recipe keeps inline (64 KiB)",
+        ),
+    ] {
+        let (ok, _, err) = parm(dir, &["adopt", "r.yml", "card", path]);
+        assert!(!ok);
+        assert!(err.contains(error), "{err}");
+    }
+}
