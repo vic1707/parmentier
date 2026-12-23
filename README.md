@@ -203,6 +203,26 @@ targets:
 A folder the card refuses to show, such as macOS's `.Spotlight-V100`, stops
 `--untracked` until `ignore` names it.
 
+`parm adopt RECIPE CARD PATH...` brings such files into the recipe: it prints
+a package that places them, to paste under the target's `packages`. A PATH
+that names a folder adopts the untracked files under it. Text that YAML holds
+exactly, UTF-8 with one kind of line end, is kept `inline`, with `newline:
+crlf` when its lines end so; any other file is kept as `inline_xz`, up to 64
+KiB. `--local DIR` copies the files under DIR, relative to the recipe's
+folder, and places them with `path` instead, whatever their size:
+
+```console
+$ parm adopt switch.yml /Volumes/SWITCH /bootloader/nyx.ini
+nyx-ini:
+    files:
+        /bootloader/nyx.ini:
+            inline: |
+                [config]
+                themecolor=167
+                ...
+            newline: crlf
+```
+
 parmentier does nothing on its own to a card: no cleaning macOS's `._*` and
 `.DS_Store` files unless `--prune` is asked, no clearing the archive bit. A
 folder the recipe dropped is removed only once empty.
