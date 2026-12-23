@@ -13,6 +13,8 @@
 //!
 //! A program with a command line of its own can nest [`Cli`] as one of its
 //! subcommands, then call [`Cli::run`] and [`report`].
+mod card;
+
 use std::{
     env, fmt,
     io::{self, IsTerminal, Read},
@@ -28,7 +30,11 @@ use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use parmentier_core::{
     Cache, Download, LOCK_FILE, Lock, LockFile, Locked, Network, Observer, Options, Recipe,
-    Refresh, Transport, generator::Generators, plan::Plan, schema::json_schema_with,
+    Refresh, Transport,
+    card::{Comparison, Take},
+    generator::Generators,
+    plan::Plan,
+    schema::json_schema_with,
 };
 
 /// Runs the command line as `name`, reading recipes with the Generators `G`,
@@ -136,6 +142,44 @@ enum Command {
         #[arg(long)]
         base: Option<PathBuf>,
     },
+    /// Compares the recipe's tree with CARD, a folder such as a mounted SD
+    /// card, and lists what `parm sync` would change there, file by file.
+    Diff {
+        /// The recipe, or - to read it from stdin.
+        recipe: PathBuf,
+        /// The card's folder.
+        card: PathBuf,
+        /// Shows how each changed text file differs, the card's first.
+        #[arg(long)]
+        content: bool,
+        #[command(flatten)]
+        card_args: CardArgs,
+    },
+    /// Makes CARD hold the recipe's tree. It adds, replaces and removes the
+    /// recipe's files, keeps the card's own changes, and never touches a file
+    /// the recipe did not place. A conflict stops it before it writes
+    /// anything, unless --take settles it.
+    Sync {
+        /// The recipe, or - to read it from stdin.
+        recipe: PathBuf,
+        /// The card's folder.
+        card: PathBuf,
+        /// Settles conflicts: `recipe` or `card` settles all of them,
+        /// `recipe:PATH` or `card:PATH` one. Give it once per choice.
+        #[arg(long, value_name = "SIDE[:PATH]", value_parser = card::parse_take)]
+        take: Vec<Take>,
+        /// Prints what would change, and changes nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Prints only the totals and the conflicts.
+        #[arg(short, long, conflicts_with = "verbose")]
+        quiet: bool,
+        /// Prints every file.
+        #[arg(short, long)]
+        verbose: bool,
+        #[command(flatten)]
+        card_args: CardArgs,
+    },
     /// Prints the recipe's JSON Schema, for editors.
     Schema,
     /// Manages the cache named by PARMENTIER_CACHE.
@@ -143,6 +187,93 @@ enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
+}
+
+#[derive(clap::Args)]
+struct CardArgs {
+    /// The target the card holds. Default: the one it was last synced from,
+    /// or the recipe's only one.
+    #[arg(long)]
+    target: Option<String>,
+    /// Uses the cache only, and fails if something is missing from it.
+    #[arg(long)]
+    offline: bool,
+    /// Where the recipe's relative paths start. Default: the recipe's
+    /// folder, or the current folder for stdin.
+    #[arg(long)]
+    base: Option<PathBuf>,
+    /// Stops if the lock lacks a GitHub source, rather than adding it.
+    #[arg(long)]
+    locked: bool,
+    /// Reads every file on the card, even those whose size and time are as
+    /// the last sync left them.
+    #[arg(long)]
+    verify: bool,
+    #[command(flatten)]
+    lock: LockArgs,
+}
+
+/// A card compared, and the cache holding the recipe's files until the
+/// sync writes them.
+struct Compared {
+    comparison: Comparison,
+    _cache: Cache,
+}
+
+/// A recipe's lock while a command uses it.
+struct Locking {
+    place: Option<LockPlace>,
+    file: LockFile,
+    old: Locked,
+    frozen: bool,
+}
+
+impl Locking {
+    /// The recipe's lock, if it has one. `frozen` (`--locked`) needs one.
+    fn open(recipe: &Path, base: &Path, args: &LockArgs, frozen: bool) -> Result<Self> {
+        let place = args.place(recipe, base);
+        if frozen && place.is_none() {
+            bail!("--locked needs a lock: name the recipe with --lock-as");
+        }
+        let file = match &place {
+            Some(place) => LockFile::read(&place.path)?,
+            None => LockFile::default(),
+        };
+        let old = place
+            .as_ref()
+            .map(|place| file.recipe(&place.name))
+            .unwrap_or_default();
+        Ok(Self {
+            place,
+            file,
+            old,
+            frozen,
+        })
+    }
+
+    fn lock(&self) -> Option<Lock<'_>> {
+        self.place.as_ref().map(|_| Lock {
+            locked: &self.old,
+            frozen: self.frozen,
+        })
+    }
+
+    /// Saves what a build resolved, unless the lock is frozen. A build of
+    /// every target replaces the recipe's entries, dropping those it no
+    /// longer uses; a build of one adds to them.
+    fn save(self, new: Locked, every_target: bool) -> Result<()> {
+        let (Some(place), false) = (&self.place, self.frozen) else {
+            return Ok(());
+        };
+        let new = if every_target {
+            new
+        } else {
+            let mut merged = self.old.clone();
+            merged.merge(new);
+            merged
+        };
+        place.save(self.file, &self.old, new)
+    }
 }
 
 #[derive(clap::Args)]
@@ -365,6 +496,44 @@ impl Cli {
         Ok(())
     }
 
+    /// Compares the card with the recipe's tree. With `save_lock`, saves
+    /// what the lock gained.
+    fn compare<G: Generators>(
+        snippets: bool,
+        path: &Path,
+        card: &Path,
+        args: &CardArgs,
+        save_lock: bool,
+    ) -> Result<Compared> {
+        let (source, base) = read_recipe(path, args.base.clone(), snippets)?;
+        let locking = Locking::open(path, &base, &args.lock, args.locked)?;
+        let recipe = source.parse::<G>()?;
+        let printer = Printer::new();
+        let cache = open_cache(&printer)?;
+        let transport = transport();
+        let options = Options {
+            base: &base,
+            target: args.target.as_deref(),
+            cache: &cache,
+            network: if args.offline {
+                Network::Offline
+            } else {
+                Network::Online(&transport)
+            },
+            observer: &printer,
+            lock: locking.lock(),
+        };
+        let comparison = parmentier_core::card::compare(&recipe, card, &options, args.verify)
+            .map_err(|error| source.explain(error))?;
+        if save_lock {
+            locking.save(comparison.locked().clone(), false)?;
+        }
+        Ok(Compared {
+            comparison,
+            _cache: cache,
+        })
+    }
+
     /// Runs the command, reading recipes with the Generators `G`.
     pub fn run<G: Generators>(self) -> Result<()> {
         match self.command {
@@ -378,22 +547,11 @@ impl Cli {
                 lock,
             } => {
                 let (source, base) = read_recipe(&recipe, base, !self.no_snippet)?;
-                let place = lock.place(&recipe, &base);
-                if locked && place.is_none() {
-                    bail!("--locked needs a lock: name the recipe with --lock-as");
-                }
+                let locking = Locking::open(&recipe, &base, &lock, locked)?;
                 let recipe = source.parse::<G>()?;
                 let printer = Printer::new();
                 let cache = open_cache(&printer)?;
                 let transport = transport();
-                let file = match &place {
-                    Some(place) => LockFile::read(&place.path)?,
-                    None => LockFile::default(),
-                };
-                let old = place
-                    .as_ref()
-                    .map(|place| file.recipe(&place.name))
-                    .unwrap_or_default();
                 let options = Options {
                     base: &base,
                     target: target.as_deref(),
@@ -404,25 +562,55 @@ impl Cli {
                         Network::Online(&transport)
                     },
                     observer: &printer,
-                    lock: place.as_ref().map(|_| Lock {
-                        locked: &old,
-                        frozen: locked,
-                    }),
+                    lock: locking.lock(),
                 };
                 let report = parmentier_core::build(&recipe, &out, &options)
                     .map_err(|error| source.explain(error))?;
                 eprintln!("built {} (identity {})", out.display(), report.identity);
-                if let (Some(place), false) = (&place, locked) {
-                    // A whole build drops what the recipe no longer uses.
-                    let new = if target.is_none() {
-                        report.lock
-                    } else {
-                        let mut new = old.clone();
-                        new.merge(report.lock);
-                        new
-                    };
-                    place.save(file, &old, new)?;
+                locking.save(report.lock, target.is_none())
+            }
+            Command::Diff {
+                recipe,
+                card,
+                content,
+                card_args,
+            } => {
+                let mut compared =
+                    Self::compare::<G>(!self.no_snippet, &recipe, &card, &card_args, false)?;
+                card::print(&mut compared.comparison, card::Detail::Files { content })
+            }
+            Command::Sync {
+                recipe,
+                card,
+                take,
+                dry_run,
+                quiet,
+                verbose,
+                card_args,
+            } => {
+                let mut compared =
+                    Self::compare::<G>(!self.no_snippet, &recipe, &card, &card_args, !dry_run)?;
+                for take in &take {
+                    compared.comparison.settle(take)?;
                 }
+                let detail = match (quiet, verbose) {
+                    (true, _) => card::Detail::Totals,
+                    (_, true) => card::Detail::Files { content: false },
+                    _ => card::Detail::Packages,
+                };
+                card::print(&mut compared.comparison, detail)?;
+                let conflicts = compared.comparison.totals().conflicts;
+                if conflicts > 0 {
+                    bail!("the card is unchanged: settle the conflicts first");
+                }
+                if dry_run {
+                    eprintln!("dry run: the card is unchanged");
+                    return Ok(());
+                }
+                let printer = Printer::new();
+                let Compared { comparison, _cache } = compared;
+                comparison.sync(&printer)?;
+                eprintln!("synced {}", card.display());
                 Ok(())
             }
             Command::Lock { recipe, base, lock } => {

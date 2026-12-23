@@ -17,6 +17,7 @@ annotate-snippets.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 parmentier-core.workspace = true
+similar.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
