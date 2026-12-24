@@ -200,9 +200,16 @@ impl Cache {
     }
 
     /// Hashes every blob, and removes those whose content does not match
-    /// their name.
+    /// their name. Also removes the records of zip archives' members, which
+    /// the next build hashes again.
     pub fn verify(&self) -> Result<Verified> {
         let mut verified = Verified::default();
+        let zips = self.root.join("zip");
+        match fs::remove_dir_all(&zips) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(write(&zips, error)),
+        }
         for path in self.blobs()? {
             let name = path
                 .file_name()

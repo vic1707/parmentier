@@ -652,3 +652,45 @@ fn text_files_take_their_line_ends() {
     assert_eq!(files["lf"], b"a\nb\n");
     assert_eq!(files["crlf"], b"a\r\nb\r\n");
 }
+
+// ---- What the cache records of zips ----
+
+#[test]
+fn zip_members_are_hashed_once_and_checked_against_the_record() {
+    let work = Workspace::new();
+    work.file(
+        "a.zip",
+        &zip(&[("a.txt", b"a"), ("b/", b""), ("b/c.txt", b"c")]),
+    );
+    let packages = "a: {path: a.zip, unpack: /}";
+    work.build("posix", packages).unwrap();
+    let records = work.cache.root().join("zip");
+    let found: Vec<_> = std::fs::read_dir(&records)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let [record] = &found[..] else {
+        panic!("one record expected in {}", records.display());
+    };
+    let mut members: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(record).unwrap()).unwrap();
+    assert_eq!(members["members"].as_object().unwrap().len(), 2);
+
+    // A record that lies is caught when the member is copied.
+    for sha256 in members["members"].as_object_mut().unwrap().values_mut() {
+        *sha256 = "00".repeat(32).into();
+    }
+    std::fs::write(record, serde_json::to_vec(&members).unwrap()).unwrap();
+    std::fs::remove_dir_all(work.out()).unwrap();
+    let error = work.fails("posix", packages);
+    assert!(
+        error.contains("differs from what the cache recorded"),
+        "{error}"
+    );
+
+    // `cache verify` drops the records, which the next build writes again.
+    work.cache.verify().unwrap();
+    assert!(!records.exists());
+    work.build("posix", packages).unwrap();
+    assert!(record.is_file());
+}

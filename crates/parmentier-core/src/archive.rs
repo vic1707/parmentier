@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     blob::Blob,
     cache::{Cache, Pending},
-    hash::Sha256,
+    hash::{Hashed, Sha256},
     recipe::{Limits, path::TreePath, source::ArchivePath},
 };
 
@@ -109,7 +109,7 @@ pub(crate) fn list(blob: &Blob, cache: &Cache, limits: &Limits) -> Result<Listin
         return Err("an archive inside an archive is not read: take it with `member` first".into());
     };
     let mut listing = match Format::of_file(path)? {
-        Format::Zip => zip_list(path, limits)?,
+        Format::Zip => zip_list(path, *sha256, cache, limits)?,
         Format::Rar => rar_list(path, *sha256, cache, limits)?,
         Format::SevenZ => sevenz_list(path, *sha256, cache, limits)?,
     };
@@ -196,12 +196,32 @@ fn permissions(mode: u32) -> u32 {
     mode & 0o777
 }
 
-fn zip_list(path: &Path, limits: &Limits) -> Result<Listing, Failure> {
+/// What the cache keeps of a zip archive: its members' SHA-256, by index, so
+/// that comparing a tree with a card reads no member.
+#[derive(Default, Deserialize, Serialize)]
+struct ZipRecord {
+    members: BTreeMap<usize, Sha256>,
+}
+
+/// The cache's record of the zip archive `sha256`.
+fn zip_record(sha256: Sha256) -> PathBuf {
+    PathBuf::from("zip").join(format!("{}.json", sha256.hex()))
+}
+
+fn zip_list(
+    path: &Path,
+    archive_sha256: Sha256,
+    cache: &Cache,
+    limits: &Limits,
+) -> Result<Listing, Failure> {
     let file =
         File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|_| NOT_AN_ARCHIVE)?;
     let mut names = Names::new(limits);
     let mut listing = Listing::default();
+    let record_path = zip_record(archive_sha256);
+    let recorded: ZipRecord = cache.record(&record_path).unwrap_or_default();
+    let mut hashed = ZipRecord::default();
     for index in 0..zip.len() {
         let entry = zip
             .by_index_raw(index)
@@ -225,25 +245,56 @@ fn zip_list(path: &Path, limits: &Limits) -> Result<Listing, Failure> {
             return Err(format!("the archive's {name} is not a regular file"));
         }
         let size = entry.size();
+        let mode = unix.map_or(FILE_MODE, permissions);
+        drop(entry);
         let Some(member) = names.add(&name, folder, size)? else {
             continue;
         };
         if folder {
             listing.folders.push(member);
-        } else {
-            listing.files.push(Member {
-                path: member,
-                blob: Blob::ZipMember {
-                    archive: path.to_owned(),
-                    index,
-                    size,
-                },
-                mode: unix.map_or(FILE_MODE, permissions),
-            });
+            continue;
         }
+        let sha256 = match recorded.members.get(&index) {
+            Some(sha256) => *sha256,
+            None => zip_member_sha256(&mut zip, index, size)?,
+        };
+        hashed.members.insert(index, sha256);
+        listing.files.push(Member {
+            path: member,
+            blob: Blob::ZipMember {
+                archive: path.to_owned(),
+                index,
+                size,
+                sha256,
+            },
+            mode,
+        });
     }
     names.finish()?;
+    if hashed.members != recorded.members {
+        // A failure to record only costs hashing the members again next time.
+        let _ = cache.set_record(&record_path, &hashed);
+    }
     Ok(listing)
+}
+
+/// Hashes a zip member, which must hold the size the archive states.
+fn zip_member_sha256(
+    zip: &mut zip::ZipArchive<BufReader<File>>,
+    index: usize,
+    size: u64,
+) -> Result<Sha256, Failure> {
+    let mut member = zip
+        .by_index(index)
+        .map_err(|error| format!("cannot read the archive: {error}"))?;
+    let mut hashed = Hashed::new(io::sink());
+    io::copy(&mut (&mut member).take(size.saturating_add(1)), &mut hashed)
+        .map_err(|error| format!("cannot read the archive: {error}"))?;
+    let (_, sha256, written) = hashed.finish();
+    if written != size {
+        return Err("a member holds more or less than the archive states".into());
+    }
+    Ok(sha256)
 }
 
 /// What the cache keeps of an unpacked RAR or 7z archive.

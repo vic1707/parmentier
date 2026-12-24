@@ -23,10 +23,13 @@ pub enum Blob {
         sha256: Sha256,
     },
     /// One member of a zip archive whose SHA-256 was verified as a whole.
+    /// Its own SHA-256 is hashed once, when the archive is first listed, and
+    /// recorded in the cache.
     ZipMember {
         archive: PathBuf,
         index: usize,
         size: u64,
+        sha256: Sha256,
     },
 }
 
@@ -48,7 +51,8 @@ impl Readers {
     /// Copies `blob` to `out` and returns the SHA-256 of what was copied. A
     /// whole file is trusted as verified when fetched, as the cache trusts its
     /// names (`parm cache verify` re-hashes them). A zip member must hold the
-    /// size its archive states, which the archive's limits bounded.
+    /// size its archive states, which the archive's limits bounded, and the
+    /// SHA-256 recorded when the archive was listed.
     pub fn copy(&mut self, blob: &Blob, out: &mut dyn Write) -> Result<Sha256, String> {
         let mut hashed = Hashed::new(out);
         match blob {
@@ -62,6 +66,7 @@ impl Readers {
                 archive,
                 index,
                 size,
+                sha256,
             } => {
                 let zip = self.zip(archive)?;
                 let mut member = zip
@@ -76,16 +81,21 @@ impl Readers {
                         archive.display()
                     ));
                 }
+                if actual != *sha256 {
+                    return Err(format!(
+                        "a member of {} differs from what the cache recorded of it: `parm cache verify` removes the record",
+                        archive.display()
+                    ));
+                }
                 Ok(actual)
             }
         }
     }
 
-    /// The blob's SHA-256.
+    /// The blob's SHA-256, known without reading it.
     pub fn sha256(&mut self, blob: &Blob) -> Result<Sha256, String> {
         match blob {
-            Blob::File { sha256, .. } => Ok(*sha256),
-            Blob::ZipMember { .. } => self.copy(blob, &mut io::sink()),
+            Blob::File { sha256, .. } | Blob::ZipMember { sha256, .. } => Ok(*sha256),
         }
     }
 
