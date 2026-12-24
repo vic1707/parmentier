@@ -143,10 +143,18 @@ a change in the recipe:
 - **Changed in the recipe only:** replaced.
 - **Changed on the card only,** such as a config a homebrew rewrote: kept,
   and said.
-- **Changed on both,** or dropped by the recipe and changed on the card, or
-  another file where the recipe places one: a conflict. `sync` leaves it as
-  the card has it, says so, and syncs the rest. `--take recipe:/path` takes
-  the recipe's for one file, `--take recipe` for every conflict.
+- **Changed on both,** in a text file, on lines apart: **merged**. The card
+  keeps both its changes and the recipe's, as `git merge` would. `--take
+  card:/path` refuses the merge, `--take recipe:/path` takes the recipe's
+  file instead.
+- **Changed on both** otherwise (the same or adjacent lines, or not text), or
+  dropped by the recipe and changed on the card, or another file where the
+  recipe places one: a conflict. `sync` leaves it as the card has it, says
+  so, and syncs the rest. `--take recipe:/path` takes the recipe's for one
+  file, `--take recipe` for every conflict.
+
+To merge, a sync keeps the recipe's text files it places, up to 64 KiB each,
+in `.parmentier/texts.json.xz`: the last version both sides agreed on.
 
 A file kept for the card is not reported again until the recipe changes it.
 `sync --force` takes back every file the card holds otherwise, kept before or
@@ -161,7 +169,7 @@ package's `x-version`; `sync` lists what it changes. A file is **missing**
 from the card, **outdated** (the recipe changed it), **dropped** by the
 recipe, **in place** (the card holds the recipe's file but no sync recorded
 it yet: the next one does, without writing it), **changed** on the card and
-kept, or in **conflict**. A package whose files all share a state takes one
+kept, **merged**, or in **conflict**. A package whose files all share a state takes one
 line, and so does a folder whose files are one package's and all share one:
 
 ```
@@ -177,7 +185,8 @@ sd: 1125 missing, 18 outdated, 1 in place
 ```
 
 `-v` lists every file, `-q` only the totals and the conflicts. With
-`--content`, `diff` shows how text files differ. `sync --dry-run` writes
+`--content`, `diff` shows how text files differ, and for a merge, what it
+writes. `sync --dry-run` writes
 nothing.
 
 A file whose size and time are as the last sync left them is not read again;
