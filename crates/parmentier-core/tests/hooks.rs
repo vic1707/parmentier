@@ -45,7 +45,7 @@ b:
     let names: Vec<&str> = found.keys().map(String::as_str).collect();
     assert_eq!(names, ["boot.ini", "c/old.txt", "copy.txt"]);
     assert_eq!(file(&out, "boot.ini"), "[config]\nautoboot=1\n");
-    assert_eq!(support::snapshot(&out)["copy.txt"].1, 0o755);
+    assert_eq!(support::snapshot(&out)["copy.txt"].1, support::mode(0o755));
     let notices = work.notices.0.lock().unwrap().clone();
     assert_eq!(
         notices,

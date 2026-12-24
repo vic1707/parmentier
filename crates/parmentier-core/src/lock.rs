@@ -229,13 +229,15 @@ impl LockFile {
         let mut file = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
         // The temporary file is private: the lock keeps its own mode, or
         // gets an ordinary file's.
-        let permissions = std::fs::metadata(path).map_or_else(
-            |_| std::os::unix::fs::PermissionsExt::from_mode(0o644),
-            |metadata| metadata.permissions(),
-        );
-        file.as_file()
-            .set_permissions(permissions)
-            .map_err(failed)?;
+        match std::fs::metadata(path) {
+            Ok(metadata) => file
+                .as_file()
+                .set_permissions(metadata.permissions())
+                .map_err(failed)?,
+            Err(_) => {
+                crate::sys::set_mode(file.path(), crate::archive::FILE_MODE).map_err(failed)?
+            }
+        }
         file.write_all(self.to_toml().as_bytes()).map_err(failed)?;
         file.as_file().sync_all().map_err(failed)?;
         file.persist(path)
@@ -535,15 +537,15 @@ mod tests {
         file.set("a.yml", sample());
         file.write(&path).unwrap();
         assert_eq!(LockFile::read(&path).unwrap(), file);
-        let mode = |path: &Path| {
-            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions())
-                & 0o777
-        };
-        assert_eq!(mode(&path), 0o644);
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
-            .unwrap();
-        file.write(&path).unwrap();
-        assert_eq!(mode(&path), 0o600, "a rewrite keeps the lock's mode");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o644);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            file.write(&path).unwrap();
+            assert_eq!(mode(&path), 0o600, "a rewrite keeps the lock's mode");
+        }
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 

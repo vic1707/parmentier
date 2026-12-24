@@ -8,7 +8,6 @@ use std::{
     collections::BTreeMap,
     fs,
     io::{Cursor, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -153,6 +152,25 @@ fn succeeds(output: &Output) {
     );
 }
 
+/// A path's permission bits, or 0 where the system keeps none (Windows).
+fn mode_of(metadata: &fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        metadata.permissions().mode() & 0o7777
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        0
+    }
+}
+
+/// `mode` as a snapshot reads it on this system: 0 where none is kept.
+fn mode(mode: u32) -> u32 {
+    if cfg!(unix) { mode } else { 0 }
+}
+
 /// Every path under `root`, with a file's bytes (none for a folder) and its mode.
 fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
     let mut snapshot = BTreeMap::new();
@@ -166,7 +184,7 @@ fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
-            let mode = metadata.permissions().mode() & 0o7777;
+            let mode = mode_of(&metadata);
             if metadata.is_dir() {
                 pending.push(path);
                 snapshot.insert(relative, (None, mode));
@@ -242,7 +260,7 @@ fn builds_offline_from_the_cache() {
     );
     // Empty folders of the archives are kept.
     for folder in ["atmosphere/flags", "bootloader/ini"] {
-        assert_eq!(tree[folder], (None, 0o755), "{folder}");
+        assert_eq!(tree[folder], (None, mode(0o755)), "{folder}");
     }
     assert_eq!(
         tree["atmosphere/contents/420000000000000B/flags/boot2.flag"]
@@ -258,18 +276,15 @@ fn builds_offline_from_the_cache() {
         Some(&b"sphaira"[..])
     );
     // Modes: archive bits kept, 0644 otherwise.
-    assert_eq!(tree["switch/.overlays/run.sh"].1, 0o755);
-    assert_eq!(tree["hbmenu.nro"].1, 0o644);
-    assert_eq!(tree["bootloader/hekate_ipl.ini"].1, 0o644);
+    assert_eq!(tree["switch/.overlays/run.sh"].1, mode(0o755));
+    assert_eq!(tree["hbmenu.nro"].1, mode(0o644));
+    assert_eq!(tree["bootloader/hekate_ipl.ini"].1, mode(0o644));
     // emummc's post hook copied its hosts file.
     assert_eq!(
         tree["atmosphere/hosts/sysmmc.txt"],
         tree["atmosphere/hosts/emummc.txt"]
     );
-    assert_eq!(
-        fs::metadata(&out).unwrap().permissions().mode() & 0o777,
-        0o755
-    );
+    assert_eq!(mode_of(&fs::metadata(&out).unwrap()) & 0o777, mode(0o755));
     // Nothing is left beside the output.
     let beside: Vec<PathBuf> = fs::read_dir(work.path())
         .unwrap()

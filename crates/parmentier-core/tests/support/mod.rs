@@ -8,7 +8,6 @@ use std::{
     collections::BTreeMap,
     fs,
     io::{Cursor, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -177,6 +176,25 @@ impl Workspace {
     }
 }
 
+/// A path's permission bits, or 0 where the system keeps none (Windows).
+pub fn mode_of(metadata: &fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        metadata.permissions().mode() & 0o7777
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        0
+    }
+}
+
+/// `mode` as a snapshot reads it on this system: 0 where none is kept.
+pub fn mode(mode: u32) -> u32 {
+    if cfg!(unix) { mode } else { 0 }
+}
+
 /// Every path under `root`: a file's bytes (none for a folder), and its mode.
 pub fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
     let mut snapshot = BTreeMap::new();
@@ -190,7 +208,7 @@ pub fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
-            let mode = metadata.permissions().mode() & 0o7777;
+            let mode = mode_of(&metadata);
             if metadata.is_dir() {
                 pending.push(path);
                 snapshot.insert(relative, (None, mode));

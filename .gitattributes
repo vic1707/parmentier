@@ -1,0 +1,3 @@
+# Every text file keeps LF on checkout, on Windows too: the tests compare
+# files byte for byte, such as the schema with what `parm schema` prints.
+* text=auto eol=lf

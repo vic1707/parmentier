@@ -28,8 +28,9 @@ mise run ci        # everything CI runs: formatting, Clippy, tests, licenses, ty
 ```
 
 `cargo run --bin parm -- --help` runs the command. Luau, used by hooks, is
-built from source, so a C++ compiler is needed. parmentier runs on Linux and
-macOS.
+built from source, so a C++ compiler is needed. parmentier runs on Linux,
+macOS and Windows. Windows keeps no Unix modes: a `posix` tree built there
+has none.
 
 ## A recipe
 

@@ -12,7 +12,7 @@ use sevenz_rust2::{
     ArchiveEntry, ArchiveWriter, EncoderMethod, Password, SourceReader,
     encoder_options::AesEncoderOptions,
 };
-use support::{Workspace, files, snapshot, zip};
+use support::{Workspace, files, mode, snapshot, zip};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn rar(build: impl FnOnce(&mut Builder)) -> Vec<u8> {
@@ -292,9 +292,12 @@ fn rar_archives_unpack_with_modes_and_folders() {
     );
     work.build("posix", "a: {path: a.rar, unpack: /x}").unwrap();
     let tree = snapshot(&work.out());
-    assert_eq!(tree["x/bin/run"], (Some(b"#!/bin/sh\n".to_vec()), 0o755));
-    assert_eq!(tree["x/dos/file.txt"], (Some(b"dos".to_vec()), 0o644));
-    assert_eq!(tree["x/empty"], (None, 0o755));
+    assert_eq!(
+        tree["x/bin/run"],
+        (Some(b"#!/bin/sh\n".to_vec()), mode(0o755))
+    );
+    assert_eq!(tree["x/dos/file.txt"], (Some(b"dos".to_vec()), mode(0o644)));
+    assert_eq!(tree["x/empty"], (None, mode(0o755)));
     // The second build reads the unpacked files from the cache's record.
     std::fs::remove_dir_all(work.out()).unwrap();
     work.build("posix", "a: {path: a.rar, unpack: /x}").unwrap();
@@ -377,10 +380,13 @@ fn sevenz_archives_unpack_with_modes_and_folders() {
     );
     work.build("posix", "a: {path: a.7z, unpack: /x}").unwrap();
     let tree = snapshot(&work.out());
-    assert_eq!(tree["x/bin/run"], (Some(b"#!/bin/sh\n".to_vec()), 0o755));
-    assert_eq!(tree["x/dos/file.txt"], (Some(b"dos".to_vec()), 0o644));
-    assert_eq!(tree["x/nothing"], (Some(Vec::new()), 0o644));
-    assert_eq!(tree["x/empty"], (None, 0o755));
+    assert_eq!(
+        tree["x/bin/run"],
+        (Some(b"#!/bin/sh\n".to_vec()), mode(0o755))
+    );
+    assert_eq!(tree["x/dos/file.txt"], (Some(b"dos".to_vec()), mode(0o644)));
+    assert_eq!(tree["x/nothing"], (Some(Vec::new()), mode(0o644)));
+    assert_eq!(tree["x/empty"], (None, mode(0o755)));
     // The second build reads the unpacked files from the cache's record.
     std::fs::remove_dir_all(work.out()).unwrap();
     work.build("posix", "a: {path: a.7z, unpack: /x}").unwrap();

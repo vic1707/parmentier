@@ -503,7 +503,6 @@ fn a_tree_places_the_files_its_glob_matches_then_builds_offline() {
 
 #[test]
 fn a_tree_keeps_executables_and_takes_extract_and_member() {
-    use std::os::unix::fs::PermissionsExt;
     let server = Server::start();
     warehouse(&server);
     let work = Workspace::new();
@@ -512,11 +511,8 @@ fn a_tree_keeps_executables_and_takes_extract_and_member() {
         &server.transport(),
     )
     .unwrap();
-    let mode = std::fs::metadata(work.out().join("x/run.sh"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o755);
+    let mode = support::mode_of(&std::fs::metadata(work.out().join("x/run.sh")).unwrap());
+    assert_eq!(mode & 0o777, support::mode(0o755));
     let work = Workspace::new();
     work.build_online(
         &github_tree("p/*/1.yaml", "member: p/C/1.yaml, to: /c.yaml"),
@@ -820,7 +816,7 @@ fn a_locked_tree_downloads_without_asking_github() {
     work.build_locked(&package, Some(&server.transport()), frozen(&report.lock))
         .unwrap();
     let placed = snapshot(&work.out());
-    assert_eq!(placed["p/B/run.sh"].1, 0o755);
+    assert_eq!(placed["p/B/run.sh"].1, support::mode(0o755));
     assert_eq!(api_requests(&server), asked, "the lock answers for GitHub");
     // Checked earlier, offline: the entry comes from the cache.
     let work = Workspace::new();
