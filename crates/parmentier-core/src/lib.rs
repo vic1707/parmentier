@@ -93,7 +93,7 @@ pub struct Report {
     pub lock: Locked,
 }
 
-/// What [`lock`] resolves again.
+/// What [`lock()`] resolves again.
 pub enum Refresh<'a> {
     /// Only what the lock lacks.
     Missing,

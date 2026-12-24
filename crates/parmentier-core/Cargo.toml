@@ -4,6 +4,13 @@ description = "Builds directory trees from declarative, hash-pinned recipes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+rust-version.workspace = true
+documentation = "https://docs.rs/parmentier-core"
+categories = ["filesystem", "development-tools::build-utils"]
+keywords = ["sd-card", "homebrew", "reproducible", "declarative", "lockfile"]
 
 [dependencies]
 base64 = "0.23"
