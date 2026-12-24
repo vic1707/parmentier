@@ -179,6 +179,7 @@ fn totals(files: &[&FileState]) -> Totals {
             Some(Change::Added) => totals.added += 1,
             Some(Change::Replaced) => totals.replaced += 1,
             Some(Change::Removed) => totals.removed += 1,
+            Some(Change::Merged) => totals.merged += 1,
             Some(Change::Kept) => totals.kept += 1,
             Some(Change::Conflict) => totals.conflicts += 1,
         }
@@ -196,6 +197,7 @@ fn counts(totals: &Totals) -> String {
         (totals.added, format!("{} missing", totals.added)),
         (totals.replaced, format!("{} outdated", totals.replaced)),
         (totals.removed, format!("{} dropped", totals.removed)),
+        (totals.merged, format!("{} merged", totals.merged)),
         (totals.kept, format!("{} kept as on the card", totals.kept)),
         (totals.adopted, format!("{} in place", totals.adopted)),
         (totals.untracked, format!("{} untracked", totals.untracked)),
@@ -232,6 +234,7 @@ fn state(change: Change) -> &'static str {
         Change::Added => "missing",
         Change::Replaced => "outdated",
         Change::Removed => "dropped by the recipe",
+        Change::Merged => "merged",
         Change::Kept => "kept as on the card",
         Change::Adopted => "in place",
         Change::Conflict => "in conflict",
@@ -258,9 +261,23 @@ fn kind(file: &FileState) -> Kind {
         (State::Added, _) => Kind::new("missing", ""),
         (State::Replaced, _) => Kind::new("outdated", ""),
         (State::Removed, _) => Kind::new("dropped", ""),
+        (State::Merged, None) => Kind::new(
+            "merged",
+            ": changed by the recipe and on the card, on lines apart",
+        ),
         (State::KeptChanged, _) => Kind::new("changed", ": on the card, kept"),
         (State::KeptRemoved, _) => Kind::new("removed", ": from the card, kept off it"),
         (State::Conflict(conflict), None) => Kind::new("conflict", &format!(": {conflict}")),
+        (State::Merged, Some(side)) => {
+            let label = match side {
+                Side::Recipe => "outdated",
+                Side::Card => "kept",
+            };
+            Kind::new(
+                label,
+                &format!(": changed by the recipe and on the card, settled for the {side}"),
+            )
+        }
         (State::Conflict(conflict), Some(side)) => {
             let label = match file.change() {
                 Some(Change::Added) => "missing",
@@ -419,20 +436,24 @@ fn whole(files: &[FileState], owner: &Owner) -> bool {
 fn shows_content(file: &FileState) -> bool {
     matches!(
         file.state,
-        State::Replaced | State::KeptChanged | State::Conflict(_)
+        State::Replaced | State::KeptChanged | State::Merged | State::Conflict(_)
     )
 }
 
 /// The largest text file shown with `--content`.
 const LARGEST_TEXT: usize = 1 << 20;
 
-/// How a text file on the card differs from the recipe's, as a unified diff.
+/// How a text file on the card differs from the recipe's, or for a merge,
+/// from what the merge writes, as a unified diff.
 fn print_content(comparison: &mut Comparison, file: &FileState) -> Result<()> {
     if !shows_content(file) {
         return Ok(());
     }
     let card = fs::read(comparison.card_path(file)).ok();
-    let recipe = comparison.recipe_bytes(file)?;
+    let (recipe, label) = match (file.merged(), file.settled) {
+        (Some(merged), None) => (Some(merged.to_vec()), "merged"),
+        _ => (comparison.recipe_bytes(file)?, "recipe"),
+    };
     let (Some(card), Some(recipe)) = (card, recipe) else {
         return Ok(());
     };
@@ -448,7 +469,7 @@ fn print_content(comparison: &mut Comparison, file: &FileState) -> Result<()> {
                 .unified_diff()
                 .header(
                     &format!("card {}", file.path),
-                    &format!("recipe {}", file.path),
+                    &format!("{label} {}", file.path),
                 )
                 .to_string();
             for line in shown.lines() {

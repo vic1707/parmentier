@@ -332,3 +332,56 @@ targets:
         assert!(err.contains(error), "{err}");
     }
 }
+
+#[test]
+fn diff_shows_what_a_merge_writes() {
+    let work = TempDir::new().unwrap();
+    let dir = work.path();
+    fs::create_dir(dir.join("card")).unwrap();
+    fs::write(
+        dir.join("r.yml"),
+        recipe(
+            "6.5.5",
+            "[config]\\nautoboot=0\\n\\nbootwait=3\\n",
+            "hekate",
+        ),
+    )
+    .unwrap();
+    let (ok, _, err) = parm(dir, &["sync", "r.yml", "card", "-q"]);
+    assert!(ok, "{err}");
+    let ini = dir.join("card/bootloader/hekate_ipl.ini");
+    fs::write(&ini, "[config]\nautoboot=1\n\nbootwait=3\n").unwrap();
+    fs::write(
+        dir.join("r.yml"),
+        recipe(
+            "6.5.6",
+            "[config]\\nautoboot=0\\n\\nbootwait=1\\n",
+            "hekate",
+        ),
+    )
+    .unwrap();
+
+    let (ok, out, err) = parm(dir, &["diff", "r.yml", "card", "--content"]);
+    assert!(ok, "{err}");
+    assert_eq!(
+        out,
+        "sd › hekate 6.5.5 → 6.5.6: 1 merged
+  merged /bootloader/hekate_ipl.ini: changed by the recipe and on the card, on lines apart
+    --- card /bootloader/hekate_ipl.ini
+    +++ merged /bootloader/hekate_ipl.ini
+    @@ -1,4 +1,4 @@
+     [config]
+     autoboot=1
+     \n    -bootwait=3
+    +bootwait=1
+sd: 1 merged
+"
+    );
+    let (ok, out, err) = parm(dir, &["sync", "r.yml", "card", "-q"]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "sd: 1 merged\n");
+    assert_eq!(
+        fs::read_to_string(&ini).unwrap(),
+        "[config]\nautoboot=1\n\nbootwait=1\n"
+    );
+}

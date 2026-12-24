@@ -422,3 +422,90 @@ fn force_takes_back_what_the_card_changed_or_removed() {
     let again = compare(&work, &card, packages);
     assert!(again.files().iter().all(|file| file.state == State::Same));
 }
+
+#[test]
+fn text_changed_on_both_sides_on_lines_apart_is_merged() {
+    let work = Workspace::new();
+    let card = card(&work);
+    let v1 = r#"a: {inline: "one\ntwo\nthree\n", to: /a.ini}"#;
+    compare(&work, &card, v1).sync(&Quiet, false).unwrap();
+    assert!(card.join(".parmentier/texts.json.xz").is_file());
+    fs::write(card.join("a.ini"), "ONE\ntwo\nthree\n").unwrap();
+
+    // The recipe changes another line: both changes are kept.
+    let v2 = r#"a: {inline: "one\ntwo\nTHREE\n", to: /a.ini}"#;
+    let comparison = compare(&work, &card, v2);
+    assert_eq!(states(&comparison), [("/a.ini".to_owned(), State::Merged)]);
+    assert_eq!(
+        comparison.files()[0].merged(),
+        Some(&b"ONE\ntwo\nTHREE\n"[..])
+    );
+    let totals = comparison.sync(&Quiet, false).unwrap();
+    assert_eq!(totals.merged, 1);
+    assert_eq!(read(&card, "a.ini"), "ONE\ntwo\nTHREE\n");
+
+    // The merge is the card's version from now on, and the recipe's v2 the
+    // ancestor of the next merge.
+    assert_eq!(states(&compare(&work, &card, v2))[0].1, State::Same);
+    let v3 = r#"a: {inline: "one\ntwo\nfour\n", to: /a.ini}"#;
+    let comparison = compare(&work, &card, v3);
+    assert_eq!(states(&comparison)[0].1, State::Merged);
+    comparison.sync(&Quiet, false).unwrap();
+    assert_eq!(read(&card, "a.ini"), "ONE\ntwo\nfour\n");
+
+    // Changes on adjacent lines are one change, as in git: a conflict.
+    let v4 = r#"a: {inline: "one\nTWO\nfour\n", to: /a.ini}"#;
+    assert_eq!(
+        states(&compare(&work, &card, v4))[0].1,
+        State::Conflict(Conflict::BothChanged)
+    );
+}
+
+#[test]
+fn a_merge_is_refused_on_the_same_lines_and_can_be_settled() {
+    let work = Workspace::new();
+    let card = card(&work);
+    let v1 = r#"a: {inline: "one\ntwo\n", to: /a.ini}
+b: {inline: "x\ny\nz\n", to: /b.ini}"#;
+    compare(&work, &card, v1).sync(&Quiet, false).unwrap();
+    fs::write(card.join("a.ini"), "one\nmine\n").unwrap();
+    fs::write(card.join("b.ini"), "X\ny\nz\n").unwrap();
+
+    let v2 = r#"a: {inline: "one\ntheirs\n", to: /a.ini}
+b: {inline: "x\ny\nZ\n", to: /b.ini}"#;
+    let mut comparison = compare(&work, &card, v2);
+    assert_eq!(
+        states(&comparison),
+        [
+            ("/a.ini".to_owned(), State::Conflict(Conflict::BothChanged)),
+            ("/b.ini".to_owned(), State::Merged)
+        ]
+    );
+    // A merge can be refused, for the card.
+    let path = TreePath::parse("/b.ini").unwrap();
+    comparison.settle(&Take::Path(Side::Card, path)).unwrap();
+    let totals = comparison.sync(&Quiet, false).unwrap();
+    assert_eq!((totals.conflicts, totals.merged, totals.kept), (1, 0, 1));
+    assert_eq!(read(&card, "a.ini"), "one\nmine\n");
+    assert_eq!(read(&card, "b.ini"), "X\ny\nz\n");
+}
+
+#[test]
+fn without_a_kept_ancestor_or_text_nothing_is_merged() {
+    let work = Workspace::new();
+    let card = card(&work);
+    let v1 = r#"a: {inline: "one\ntwo\n", to: /a.ini}
+b: {inline_b64: AAEC, to: /b.bin}"#;
+    compare(&work, &card, v1).sync(&Quiet, false).unwrap();
+    fs::write(card.join("a.ini"), "ONE\ntwo\n").unwrap();
+    fs::write(card.join("b.bin"), [0, 1, 3]).unwrap();
+    fs::remove_file(card.join(".parmentier/texts.json.xz")).unwrap();
+
+    let v2 = r#"a: {inline: "one\nTWO\n", to: /a.ini}
+b: {inline_b64: AAEE, to: /b.bin}"#;
+    let both = State::Conflict(Conflict::BothChanged);
+    assert_eq!(
+        states(&compare(&work, &card, v2)),
+        [("/a.ini".to_owned(), both), ("/b.bin".to_owned(), both)]
+    );
+}

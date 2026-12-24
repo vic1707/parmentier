@@ -8,10 +8,14 @@
 //! Files the manifest does not own and the tree does not want are never
 //! read, and touched only when asked: [`Look::untracked`] lists them, and
 //! [`Comparison::sync`] prunes them.
+//!
+//! A text file changed both by the recipe and on the card is merged line by
+//! line, with the recipe's version the last sync placed as the ancestor: the
+//! card keeps those versions, for text files up to [`TEXT_LIMIT`].
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, Write as _},
+    io::{self, Write},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -36,7 +40,22 @@ use crate::{
 pub const FOLDER: &str = ".parmentier";
 /// The manifest's name, in [`FOLDER`].
 pub const MANIFEST: &str = "manifest.json";
+/// The recipe's text files the last sync placed, by SHA-256, in [`FOLDER`]:
+/// the ancestors of a merge.
+pub const TEXTS: &str = "texts.json.xz";
+/// The largest text file a sync keeps for merging, in bytes.
+pub const TEXT_LIMIT: u64 = 64 * 1024;
 const VERSION: u32 = 1;
+
+/// The recipe's text files the last sync placed, as stored.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Texts {
+    /// The format's version: 1.
+    parmentier: u32,
+    #[serde(default)]
+    texts: BTreeMap<Sha256, String>,
+}
 
 /// What the last sync placed on the card, as stored.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -139,13 +158,17 @@ pub enum State {
     KeptChanged,
     /// Removed from the card only: left removed.
     KeptRemoved,
+    /// Changed by the recipe and on the card, on lines apart: both changes
+    /// are kept, merged.
+    Merged,
     /// Left as the card has it, and said, unless settled for the recipe.
     Conflict(Conflict),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::Display)]
 pub enum Conflict {
-    /// The recipe and the card both changed it since the last sync.
+    /// The recipe and the card both changed it since the last sync, and no
+    /// merge holds both: the same lines changed, or the file is not text.
     #[display("changed by the recipe and on the card")]
     BothChanged,
     /// The recipe dropped it, and the card changed it.
@@ -168,6 +191,8 @@ pub struct FileState {
     pub settled: Option<Side>,
     wanted: Option<Wanted>,
     card: Option<CardFile>,
+    /// The merge of the card's changes and the recipe's.
+    merged: Option<(Vec<u8>, Sha256)>,
 }
 
 /// A path as the tree and the manifest spell it.
@@ -200,6 +225,8 @@ pub enum Change {
     Added,
     Replaced,
     Removed,
+    /// The card's changes and the recipe's, merged.
+    Merged,
     /// Left as the card has it.
     Kept,
     /// A conflict not settled: left as the card has it.
@@ -221,20 +248,17 @@ impl FileState {
             (State::Added, _) => Change::Added,
             (State::Replaced, _) => Change::Replaced,
             (State::Removed, _) => Change::Removed,
+            (State::Merged, None) => Change::Merged,
             (State::KeptChanged | State::KeptRemoved, _)
-            | (State::Conflict(_), Some(Side::Card)) => Change::Kept,
+            | (State::Conflict(_) | State::Merged, Some(Side::Card)) => Change::Kept,
             (State::Conflict(_), None) => Change::Conflict,
         })
     }
 
-    /// Whether the card changes.
-    fn writes(&self) -> Option<Side> {
-        match (self.state, self.settled) {
-            (State::Added | State::Replaced | State::Removed, _) | (_, Some(Side::Recipe)) => {
-                Some(Side::Recipe)
-            }
-            _ => None,
-        }
+    /// What a sync writes for a merged file: the card's changes and the
+    /// recipe's.
+    pub fn merged(&self) -> Option<&[u8]> {
+        self.merged.as_ref().map(|(bytes, _)| bytes.as_slice())
     }
 }
 
@@ -277,6 +301,8 @@ pub struct Totals {
     /// settled for the card.
     pub kept: usize,
     pub adopted: usize,
+    /// Changed on both sides, on lines apart: merged.
+    pub merged: usize,
     pub conflicts: usize,
     /// Untracked files and empty folders, when looked for: a pruning sync
     /// removes them.
@@ -297,6 +323,8 @@ pub struct Comparison {
     versions: BTreeMap<Name, (Option<String>, Option<String>)>,
     packages: BTreeMap<Name, PackageRecord>,
     old: Option<Manifest>,
+    /// The recipe's text files the last sync placed.
+    texts: BTreeMap<Sha256, String>,
     files: Vec<FileState>,
     /// None when not looked for.
     untracked: Option<Vec<Untracked>>,
@@ -318,6 +346,7 @@ pub fn compare<G>(
         return Err(ErrorKind::Card(format!("{} is not a folder", card.display())).into());
     }
     let old = Manifest::read(card)?;
+    let texts = Texts::read(card)?;
     let target = match (options.target, &old, recipe.targets.as_slice()) {
         (Some(target), Some(old), _) if old.target.as_str() != target => {
             return Err(ErrorKind::Card(format!(
@@ -394,6 +423,7 @@ pub fn compare<G>(
         versions,
         packages,
         old,
+        texts,
         files: Vec::new(),
         untracked: None,
         locked,
@@ -447,39 +477,97 @@ impl Manifest {
         Ok(Some(manifest))
     }
 
-    /// Writes the manifest, through a temporary file renamed over the old.
-    /// On `fat`, without macOS's `._` files.
+    /// Writes the manifest. On `fat`, without macOS's `._` files.
     fn write(&self, card: &Path, fat: bool) -> Result<()> {
-        let folder = card.join(FOLDER);
-        let drop = |path: &Path| match fat {
-            true => sys::drop_apple_double(path).map_err(|error| write(path, error)),
-            false => Ok(()),
-        };
-        if !folder.is_dir() {
-            fs::create_dir(&folder).map_err(|error| write(&folder, error))?;
-            drop(&folder)?;
-        }
-        let path = Self::path(card);
         let mut text = serde_json::to_string_pretty(self)
             .map_err(|error| ErrorKind::Card(error.to_string()))?;
         text.push('\n');
-        if fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        if fs::read_to_string(Self::path(card)).is_ok_and(|old| old == text) {
             return Ok(());
         }
-        let mut file = tempfile::Builder::new()
-            .prefix(".parmentier-")
-            .tempfile_in(&folder)
-            .map_err(|error| write(&folder, error))?;
-        file.write_all(text.as_bytes())
-            .map_err(|error| write(&path, error))?;
-        file.as_file()
-            .sync_all()
-            .map_err(|error| write(&path, error))?;
-        file.persist(&path)
-            .map_err(|error| write(&path, error.error))?;
-        drop(&path)?;
-        sys::sync_dir(&folder).map_err(|error| write(&folder, error))
+        write_kept(card, MANIFEST, text.as_bytes(), fat)
     }
+}
+
+impl Texts {
+    fn path(card: &Path) -> PathBuf {
+        card.join(FOLDER).join(TEXTS)
+    }
+
+    /// The texts the last sync kept: none on a card never synced, or synced
+    /// before texts were kept.
+    fn read(card: &Path) -> Result<BTreeMap<Sha256, String>> {
+        let path = Self::path(card);
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(error) => return Err(read(&path, error)),
+        };
+        let damaged = |reason: String| {
+            ErrorKind::Card(format!(
+                "{} is damaged: {reason}. Remove it: the next sync writes it again, and merges nothing until then",
+                path.display()
+            ))
+        };
+        let texts: Self = serde_json::from_reader(io::BufReader::new(lzma_rust2::XzReader::new(
+            io::BufReader::new(file),
+            true,
+        )))
+        .map_err(|error| damaged(error.to_string()))?;
+        if texts.parmentier != VERSION {
+            return Err(damaged(format!(
+                "its version is {}, not {VERSION}",
+                texts.parmentier
+            ))
+            .into());
+        }
+        Ok(texts.texts)
+    }
+
+    /// Writes the texts, xz-compressed. On `fat`, without macOS's `._` files.
+    fn write(self, card: &Path, fat: bool) -> Result<()> {
+        let path = Self::path(card);
+        let json = serde_json::to_vec(&self).map_err(|error| ErrorKind::Card(error.to_string()))?;
+        let mut xz = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(6))
+            .map_err(|error| write(&path, error))?;
+        xz.write_all(&json).map_err(|error| write(&path, error))?;
+        let bytes = xz.finish().map_err(|error| write(&path, error))?;
+        write_kept(card, TEXTS, &bytes, fat)
+    }
+}
+
+/// Writes `name` in the card's [`FOLDER`], through a temporary file renamed
+/// over the old. On `fat`, without macOS's `._` files.
+fn write_kept(card: &Path, name: &str, bytes: &[u8], fat: bool) -> Result<()> {
+    let folder = card.join(FOLDER);
+    let drop = |path: &Path| match fat {
+        true => sys::drop_apple_double(path).map_err(|error| write(path, error)),
+        false => Ok(()),
+    };
+    if !folder.is_dir() {
+        fs::create_dir(&folder).map_err(|error| write(&folder, error))?;
+        drop(&folder)?;
+    }
+    let path = folder.join(name);
+    let mut file = tempfile::Builder::new()
+        .prefix(".parmentier-")
+        .tempfile_in(&folder)
+        .map_err(|error| write(&folder, error))?;
+    file.write_all(bytes).map_err(|error| write(&path, error))?;
+    file.as_file()
+        .sync_all()
+        .map_err(|error| write(&path, error))?;
+    file.persist(&path)
+        .map_err(|error| write(&path, error.error))?;
+    drop(&path)?;
+    sys::sync_dir(&folder).map_err(|error| write(&folder, error))
+}
+
+/// `bytes` as text a merge takes: UTF-8 without NUL, up to [`TEXT_LIMIT`].
+fn text(bytes: Vec<u8>) -> Option<String> {
+    (u64::try_from(bytes.len()).is_ok_and(|size| size <= TEXT_LIMIT) && !bytes.contains(&0))
+        .then(|| String::from_utf8(bytes).ok())
+        .flatten()
 }
 
 /// The time a file was last changed, in nanoseconds since 1970.
@@ -605,7 +693,16 @@ impl Comparison {
             };
             let wanted = wanted.map(|(_, wanted)| wanted);
             let card = self.card_file(&path, record.as_ref(), verify)?;
-            let state = self.state(wanted.as_ref(), record.as_ref(), card.as_ref());
+            let mut state = self.state(wanted.as_ref(), record.as_ref(), card.as_ref());
+            let mut merged = None;
+            if let (State::Conflict(Conflict::BothChanged), Some(wanted), Some(record)) =
+                (state, &wanted, &record)
+                && let Some(bytes) = self.merge(readers, &path, wanted, record)?
+            {
+                state = State::Merged;
+                let sha256 = Sha256::of(&bytes);
+                merged = Some((bytes, sha256));
+            }
             states.push(FileState {
                 path,
                 owner,
@@ -613,6 +710,7 @@ impl Comparison {
                 settled: None,
                 wanted,
                 card,
+                merged,
             });
         }
         Ok(states)
@@ -667,6 +765,41 @@ impl Comparison {
             size,
             modified,
         }))
+    }
+
+    /// The card's changes to a file and the recipe's, merged line by line,
+    /// with the recipe's file the last sync placed as the ancestor: none when
+    /// a side is not text, the card kept no ancestor, or both changed the
+    /// same lines.
+    fn merge(
+        &self,
+        readers: &mut Readers,
+        path: &TreePath,
+        wanted: &Wanted,
+        record: &FileRecord,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some(ancestor) = self.texts.get(&record.sha256) else {
+            return Ok(None);
+        };
+        if wanted.blob.size() > TEXT_LIMIT {
+            return Ok(None);
+        }
+        let on_card = path.under(&self.card);
+        if fs::symlink_metadata(&on_card)
+            .map_err(|error| read(&on_card, error))?
+            .len()
+            > TEXT_LIMIT
+        {
+            return Ok(None);
+        }
+        let card = fs::read(&on_card).map_err(|error| read(&on_card, error))?;
+        let recipe = readers.bytes(&wanted.blob).map_err(ErrorKind::Cache)?;
+        let (Some(card), Some(recipe)) = (text(card), text(recipe)) else {
+            return Ok(None);
+        };
+        Ok(diffy::merge(ancestor, &card, &recipe)
+            .ok()
+            .map(String::into_bytes))
     }
 
     /// What happens to a file, given the recipe's, the manifest's and the
@@ -828,8 +961,8 @@ impl Comparison {
         }
     }
 
-    /// Settles the conflicts `take` names. A path that is no conflict is an
-    /// error.
+    /// Settles the conflicts `take` names: all, or the conflict or merge at a
+    /// path. A path that is neither is an error.
     pub fn settle(&mut self, take: &Take) -> Result<()> {
         match take {
             Take::All(side) => {
@@ -849,7 +982,7 @@ impl Comparison {
                     .ok_or_else(|| {
                         ErrorKind::Card(format!("{path} is not a file of the card's tree"))
                     })?;
-                if !matches!(file.state, State::Conflict(_)) {
+                if !matches!(file.state, State::Conflict(_) | State::Merged) {
                     return Err(ErrorKind::Card(format!("{path} is no conflict")).into());
                 }
                 file.settled = Some(*side);
@@ -868,6 +1001,7 @@ impl Comparison {
                 Some(Change::Added) => totals.added += 1,
                 Some(Change::Replaced) => totals.replaced += 1,
                 Some(Change::Removed) => totals.removed += 1,
+                Some(Change::Merged) => totals.merged += 1,
                 Some(Change::Kept) => totals.kept += 1,
                 Some(Change::Conflict) => totals.conflicts += 1,
             }
@@ -895,7 +1029,7 @@ impl Comparison {
         }
         let mut records = BTreeMap::new();
         let files = std::mem::take(&mut self.files);
-        let writes = totals.added + totals.replaced + totals.removed;
+        let writes = totals.added + totals.replaced + totals.removed + totals.merged;
         if writes > 0 {
             observer.progress(&format!(
                 "writing {} to {}",
@@ -904,10 +1038,30 @@ impl Comparison {
             ));
         }
         let mut removals = Vec::new();
+        let mut texts = Texts {
+            parmentier: VERSION,
+            texts: BTreeMap::new(),
+        };
         for file in files {
-            let card = match (file.writes(), &file.wanted) {
-                (Some(Side::Recipe), Some(wanted)) => Some(self.write_file(&file.path, wanted)?),
-                (Some(Side::Recipe), None) => {
+            let card = match (file.change(), &file.wanted, &file.merged) {
+                (Some(Change::Merged), Some(wanted), Some((bytes, sha256))) => Some(write_file(
+                    &self.card,
+                    self.profile,
+                    &file.path,
+                    (wanted.mode, *sha256),
+                    |out| out.write_all(bytes).map_err(|error| error.to_string()),
+                )?),
+                (Some(Change::Added | Change::Replaced), Some(wanted), _) => {
+                    let readers = &mut self.readers;
+                    Some(write_file(
+                        &self.card,
+                        self.profile,
+                        &file.path,
+                        (wanted.mode, wanted.sha256),
+                        |out| readers.copy(&wanted.blob, out).map(|_| ()),
+                    )?)
+                }
+                (Some(Change::Removed), _, _) => {
                     removals.push(file.path.clone());
                     None
                 }
@@ -916,6 +1070,7 @@ impl Comparison {
             let Some(wanted) = &file.wanted else {
                 continue;
             };
+            self.keep_text(&mut texts, wanted)?;
             let kept = match card.map(|card| card.sha256) {
                 Some(sha256) if sha256 == wanted.sha256 => None,
                 Some(sha256) => Some(Kept::Changed(sha256)),
@@ -973,8 +1128,24 @@ impl Comparison {
                 .collect(),
             files: records,
         };
+        if texts.texts.keys().ne(self.texts.keys()) {
+            texts.write(&self.card, self.profile.is_fat())?;
+        }
         manifest.write(&self.card, self.profile.is_fat())?;
         Ok(totals)
+    }
+
+    /// Keeps the recipe's file in `texts` when it is text, as the ancestor of
+    /// a later merge.
+    fn keep_text(&mut self, texts: &mut Texts, wanted: &Wanted) -> Result<()> {
+        if let Some(kept) = self.texts.get(&wanted.sha256) {
+            texts.texts.insert(wanted.sha256, kept.clone());
+        } else if wanted.blob.size() <= TEXT_LIMIT
+            && let Some(text) = text(self.readers.bytes(&wanted.blob).map_err(ErrorKind::Cache)?)
+        {
+            texts.texts.insert(wanted.sha256, text);
+        }
+        Ok(())
     }
 
     /// Removes the untracked files and folders, then the folders they leave
@@ -1033,39 +1204,46 @@ impl Comparison {
         }
         Ok(())
     }
+}
 
-    /// Writes the recipe's file over the card's, through a temporary file in
-    /// its folder, and gives what the card then holds.
-    fn write_file(&mut self, path: &TreePath, wanted: &Wanted) -> Result<CardFile> {
-        let on_card = path.under(&self.card);
-        let folder = on_card.parent().unwrap_or(&self.card).to_owned();
-        let mut file = tempfile::Builder::new()
-            .prefix(".parmentier-")
-            .tempfile_in(&folder)
-            .map_err(|error| write(&folder, error))?;
-        {
-            let mut writer = io::BufWriter::new(file.as_file_mut());
-            self.readers
-                .copy(&wanted.blob, &mut writer)
-                .map_err(|reason| ErrorKind::Cache(format!("{path}: {reason}")))?;
-            writer.flush().map_err(|error| write(&on_card, error))?;
-        }
-        file.as_file()
-            .sync_all()
-            .map_err(|error| write(&on_card, error))?;
-        if !self.profile.is_fat() {
-            sys::set_mode(file.path(), wanted.mode).map_err(|error| write(&on_card, error))?;
-        }
-        file.persist(&on_card)
-            .map_err(|error| write(&on_card, error.error))?;
-        self.drop_apple_double(&on_card)?;
-        let metadata = fs::metadata(&on_card).map_err(|error| read(&on_card, error))?;
-        Ok(CardFile {
-            sha256: wanted.sha256,
-            size: metadata.len(),
-            modified: modified(&metadata),
-        })
+/// Writes a file over the card's at `path`, through a temporary file in its
+/// folder, filled by `fill`, with `mode` and `sha256`, and gives what the card
+/// then holds.
+fn write_file(
+    card: &Path,
+    profile: Profile,
+    path: &TreePath,
+    (mode, sha256): (u32, Sha256),
+    fill: impl FnOnce(&mut dyn Write) -> std::result::Result<(), String>,
+) -> Result<CardFile> {
+    let on_card = path.under(card);
+    let folder = on_card.parent().unwrap_or(card).to_owned();
+    let mut file = tempfile::Builder::new()
+        .prefix(".parmentier-")
+        .tempfile_in(&folder)
+        .map_err(|error| write(&folder, error))?;
+    {
+        let mut writer = io::BufWriter::new(file.as_file_mut());
+        fill(&mut writer).map_err(|reason| ErrorKind::Cache(format!("{path}: {reason}")))?;
+        writer.flush().map_err(|error| write(&on_card, error))?;
     }
+    file.as_file()
+        .sync_all()
+        .map_err(|error| write(&on_card, error))?;
+    if !profile.is_fat() {
+        sys::set_mode(file.path(), mode).map_err(|error| write(&on_card, error))?;
+    }
+    file.persist(&on_card)
+        .map_err(|error| write(&on_card, error.error))?;
+    if profile.is_fat() {
+        sys::drop_apple_double(&on_card).map_err(|error| write(&on_card, error))?;
+    }
+    let metadata = fs::metadata(&on_card).map_err(|error| read(&on_card, error))?;
+    Ok(CardFile {
+        sha256,
+        size: metadata.len(),
+        modified: modified(&metadata),
+    })
 }
 
 /// What a walk of the card for untracked files knows.

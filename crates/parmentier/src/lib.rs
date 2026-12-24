@@ -167,8 +167,10 @@ enum Command {
     },
     /// Makes CARD hold the recipe's tree. It adds, replaces and removes the
     /// recipe's files, keeps the card's own changes, and never touches a file
-    /// the recipe did not place unless --prune. A conflict is left as the card
-    /// has it, and said, unless --force or --take settles it for the recipe.
+    /// the recipe did not place unless --prune. A text file both changed is
+    /// merged when their changes are on lines apart. A conflict is left as
+    /// the card has it, and said, unless --force or --take settles it for the
+    /// recipe.
     Sync {
         /// The recipe, or - to read it from stdin.
         recipe: PathBuf,
@@ -179,8 +181,8 @@ enum Command {
         #[arg(long)]
         force: bool,
         /// Settles conflicts: `recipe` or `card` settles all of them,
-        /// `recipe:PATH` or `card:PATH` one. Give it once per choice; it
-        /// comes after --force.
+        /// `recipe:PATH` or `card:PATH` one, or a merge instead of merging.
+        /// Give it once per choice; it comes after --force.
         #[arg(long, value_name = "SIDE[:PATH]", value_parser = card::parse_take)]
         take: Vec<Take>,
         /// Prints what would change, and changes nothing.
