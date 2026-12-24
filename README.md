@@ -106,7 +106,8 @@ and parmentier ignores them.
 Without `PARMENTIER_CACHE`, each build downloads into a temporary cache. Set
 it to a folder to keep downloads between builds. `parm build --offline` then
 uses the cache only. `parm cache gc` removes partial downloads and old files.
-`parm cache verify` hashes every cached file again.
+`parm cache verify` hashes every cached file again. The cache also records
+the hashes of zip archives' files, so a `diff` reads none of them twice.
 
 ## The lock
 

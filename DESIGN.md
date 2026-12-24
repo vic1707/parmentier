@@ -857,6 +857,7 @@ $PARMENTIER_CACHE/
   blobs/ab/abcdef…            files, by SHA-256, the first byte as a folder
   partial/                     files being written; same filesystem as blobs/
   rar/<archive sha256>.json    the members of an unpacked solid RAR → their blobs
+  zip/<archive sha256>.json    a zip's members, by index → their SHA-256
   github/trees/<owner>/<name>/<commit>.json   a commit's file list; never changes
   github/checked/<owner>/<name>/<commit>/<sha256 of path>   the blob a github_file check approved
   used/<sha256>                an empty stamp, touched each time a build uses a blob
@@ -868,7 +869,13 @@ blob under a name a later build would trust. This is wiiform's `Pending`.
 
 A blob is trusted by its name. It is not hashed again on each use. The cache is
 treated as part of the building machine. `parm cache verify` hashes every
-blob and removes those whose content does not match their name.
+blob and removes those whose content does not match their name, and removes
+the zip records.
+
+Zip archives are not unpacked: their members are read in place. Each
+member's SHA-256 is hashed once, when the archive is first listed, and
+recorded in `zip/`, so that comparing a tree with a card reads no member.
+Copying a member still checks it against the record.
 
 Release metadata is not cached, since a release can change. Commit trees are
 cached, since a commit cannot.
@@ -1609,6 +1616,7 @@ Answers so far. Any of them can be reopened.
 | M3  | macOS's `._` files from a sync    | Found on the Switch card: macOS gives everything a process writes the `com.apple.provenance` attribute, which `xattr -d` cannot remove, and on FAT32 and exFAT it keeps attributes in a `._` file beside each file and folder. A sync removed nothing of those, so each left thousands, which hbmenu lists as broken apps. `sync` now removes the `._` file beside each file and folder it writes, and the manifest, on FAT32 and exFAT on macOS: it is the sync's own doing, not the card's. Once removed, it stays gone until the file is written again. Other `._` files stay the user's, for `ignore` or `--prune`. |
 | M4  | Before 0.1.0                      | Asked: every open item of parmentier ships in 0.1.0, on crates.io and as GitHub release binaries of `parm`; the wiiform integration comes after. No zip or image output (18.3). Error positions inside flattened package keys are tried again just before the release. Locking an asset without a digest on its first download stays. |
 | M4  | Merging text files                | As planned in "Conflicts, asked again". A sync keeps the recipe's text files it places (UTF-8 without NUL, up to 64 KiB) in `.parmentier/texts.json.xz`, one xz-compressed JSON map by SHA-256, rewritten only when the set changes: one file, not thousands of small writes on FAT. A file both sides changed is merged with diffy (MIT or Apache-2.0) against the version the manifest records; the merge is written and recorded as the card's version, so the recipe's file stays the next ancestor. Changes on the same or adjacent lines, as in git, a missing ancestor or a file not text stay a conflict, left as on the card: no conflict markers, which would break a config a console reads. `--take card:PATH` refuses a merge. |
+| M4  | Zip members' hashes               | Found timing `diff` on the Switch recipe: each one decompressed every zip member to hash it, CTGP-DX's 4 GB included, 24 s. Members are now hashed once, when an archive is first listed, and recorded in the cache by the archive's SHA-256; a diff then takes 1 s. Zips stay unpacked in place rather than copied into the cache as RARs are, which would double the space. A record that lies is caught when the member is copied, and `cache verify` drops the records. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
