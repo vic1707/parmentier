@@ -34,3 +34,13 @@ zip.workspace = true
 
 [lints]
 workspace = true
+
+# cargo binstall, and mise's cargo: backend, take parm from the GitHub release
+# instead of building it.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/parm-{ target }{ archive-suffix }"
+bin-dir = "parm{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"

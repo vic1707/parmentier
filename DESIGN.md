@@ -1524,8 +1524,10 @@ Both formats are written to a temporary file and renamed, like `dir`.
 
 ### 18.4 Format versions
 
-Every recipe is `parmentier: 1` until a release changes the format. Nothing is
-released, so format 1 changes freely until then.
+Every recipe is `parmentier: 1` until a release changes the format. Format 1
+is the one 0.1.0 reads: from then on, it changes only by additions a format 1
+recipe never held. The manifest, the kept texts and the lock carry their own
+version, frozen the same way.
 
 [serde-versioning](https://crates.io/crates/serde-versioning) was considered
 for later formats. It tries each version on the whole document. That loses
@@ -1618,6 +1620,7 @@ Answers so far. Any of them can be reopened.
 | M4  | Merging text files                | As planned in "Conflicts, asked again". A sync keeps the recipe's text files it places (UTF-8 without NUL, up to 64 KiB) in `.parmentier/texts.json.xz`, one xz-compressed JSON map by SHA-256, rewritten only when the set changes: one file, not thousands of small writes on FAT. A file both sides changed is merged with diffy (MIT or Apache-2.0) against the version the manifest records; the merge is written and recorded as the card's version, so the recipe's file stays the next ancestor. Changes on the same or adjacent lines, as in git, a missing ancestor or a file not text stay a conflict, left as on the card: no conflict markers, which would break a config a console reads. `--take card:PATH` refuses a merge. |
 | M4  | Zip members' hashes               | Found timing `diff` on the Switch recipe: each one decompressed every zip member to hash it, CTGP-DX's 4 GB included, 24 s. Members are now hashed once, when an archive is first listed, and recorded in the cache by the archive's SHA-256; a diff then takes 1 s. Zips stay unpacked in place rather than copied into the cache as RARs are, which would double the space. A record that lies is caught when the member is copied, and `cache verify` drops the records. |
 | M4  | Windows                           | `sys/windows.rs` offers what `sys/unix.rs` does, without `unsafe` (the workspace forbids it) and without a new dependency. Windows keeps no Unix modes: `set_mode` does nothing, and a `posix` tree built there has none. A folder cannot be synced on its own, and NTFS journals folders' entries itself: `sync_dir` does nothing. Windows never renames a folder over another folder; publishing checks that the output is free, then renames. Unlike `NOREPLACE`, a file made at the output between the check and the rename could be replaced: a race on a path the user chose, accepted. Tests read modes where the system keeps them; CI tests on Windows too, and lints Windows' own code there. `.gitattributes` keeps LF on checkout, since tests compare files byte for byte. |
+| M4  | Releasing                         | As nnn and pud do: a tag `vX.Y.Z` runs `release.yml`, which checks the tag names the crates' version, builds the docs as docs.rs does, then makes the GitHub release from `CHANGELOG.md`'s section, with the recipe schema and `parm` for macOS (ARM, x86-64), Linux (glibc, x86-64, ARM, built on Ubuntu 22.04 for older glibc) and Windows (x86-64), built by taiki-e's actions. crates.io comes last, so a failed binary publishes no crate. `mise use github:vic1707/parmentier` takes the binary; binstall metadata lets `cargo binstall` and mise's `cargo:` backend do the same. The schema's URL is per release, so a recipe's `$schema` never moves under it. MSRV 1.93, sevenz-rust2's, checked in CI. Linux binaries are glibc, not musl: Luau is C++, and musl's C++ toolchains are not worth it while glibc builds run nearly everywhere. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 

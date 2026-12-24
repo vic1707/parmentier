@@ -16,6 +16,26 @@ parm diff sd.yaml /Volumes/SD     # what a sync would change on the card
 parm sync sd.yaml /Volumes/SD     # updates the card in place
 ```
 
+## Install
+
+```sh
+mise use github:vic1707/parmentier   # parm, from the GitHub release
+cargo binstall parmentier            # the same, through cargo-binstall
+cargo install parmentier             # built from source: needs a C++ compiler
+```
+
+The GitHub releases hold `parm` for Linux and macOS (x86-64 and ARM) and
+Windows (x86-64), and each release's recipe schema. A recipe can point its
+editor at the schema of the version it was written for:
+
+```yaml
+# yaml-language-server: $schema=https://github.com/vic1707/parmentier/releases/download/v0.1.0/parmentier.schema.json
+```
+
+The library is [`parmentier-core`](https://docs.rs/parmentier-core), and
+[`parmentier`](https://docs.rs/parmentier) the command line as a library, for
+programs adding keys of their own (see [`docs/generators.md`](docs/generators.md)).
+
 ## Build from a checkout
 
 Install the pinned tools, then build and test from the repository root.
