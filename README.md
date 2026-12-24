@@ -91,7 +91,7 @@ places one folder of the archive.
 `transform` changes a source before it is placed, `post` edits the tree once
 every package is placed, and `check` reads the final tree and may stop the
 build. They run in a sandbox that reaches the tree only, with limits on
-memory and time.
+memory and time. [`docs/hooks.md`](docs/hooks.md) lists what they can do.
 
 [`examples/switch-basic.yaml`](examples/switch-basic.yaml) is a full Nintendo
 Switch card. [`schema/parmentier.schema.json`](schema/parmentier.schema.json)
