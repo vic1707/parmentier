@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [v0.1.0] - Unreleased
+## [v0.1.0] - 2026-12-26
 
 The first release.
 
