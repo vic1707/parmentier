@@ -15,8 +15,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 clap.workspace = true
-jsonschema = { version = "0.65.0", default-features = false }
-serde-saphyr = "3.0.0"
+jsonschema = { version = "0.67.0", default-features = false }
+serde-saphyr = "3.2.0"
 tempfile.workspace = true
 zip.workspace = true
 

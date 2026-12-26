@@ -14,41 +14,41 @@ keywords = ["sd-card", "homebrew", "reproducible", "declarative", "lockfile"]
 authors.workspace = true
 
 [dependencies]
-base64 = "0.23"
-derive_more = { version = "2", features = ["display"] }
-diffy = "0.5"
+base64 = "0.23.1"
+derive_more = { version = "2.1.1", features = ["display"] }
+diffy = "0.5.2"
 globset = { version = "0.4.22", default-features = false }
 hex = "0.4.3"
-lzma-rust2 = { version = "0.26.0", features = ["std", "encoder"] }
+lzma-rust2 = { version = "0.27.0", features = ["std", "encoder"] }
 mlua = { version = "0.12.3", features = ["luau", "serde"] }
 nnn = "1.4.0"
-rars = { version = "0.13.3", default-features = false }
+rars = { version = "0.13.6", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
-rustix = { version = "1.1.6", features = ["fs"] }
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-platform-verifier = "0.7"
+rustix = { version = "1.1.7", features = ["fs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
 schemars = { version = "1.2.3", features = ["url2"] }
 semver = "1.0.28"
 serde.workspace = true
-serde-saphyr = "3.0.0"
+serde-saphyr = "3.2.0"
 serde_json.workspace = true
 # Encryption is only detected and refused: `aes256` makes an encrypted archive
 # say so, rather than name an unknown method.
-sevenz-rust2 = { version = "0.29.0", default-features = false, features = ["aes256", "deflate", "ppmd"] }
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["aes256", "deflate", "ppmd"] }
 sha1 = "0.11"
 sha2.workspace = true
 tempfile.workspace = true
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 toml = "1.2.3"
-unicode-normalization = "0.1"
-url = { version = "2", features = ["serde"] }
+unicode-normalization = "0.1.26"
+url = { version = "2.5.9", features = ["serde"] }
 zip.workspace = true
 
 [dev-dependencies]
-jsonschema = { version = "0.65.0", default-features = false }
-rars = { version = "0.13.3", default-features = false, features = ["write", "encryption"] }
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-sevenz-rust2 = { version = "0.29.0", default-features = false, features = ["aes256", "compress"] }
+jsonschema = { version = "0.67.0", default-features = false }
+rars = { version = "0.13.6", default-features = false, features = ["write", "encryption"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["aes256", "compress"] }
 
 [lints]
 workspace = true
