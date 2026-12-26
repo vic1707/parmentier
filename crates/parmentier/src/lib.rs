@@ -40,7 +40,6 @@ use parmentier_core::{
 
 /// Runs the command line as `name`, reading recipes with the Generators `G`,
 /// and prints any error. `G` is `()` for none, or a tuple of up to eight.
-#[must_use]
 pub fn main<G: Generators>(name: &'static str, version: &'static str) -> ExitCode {
     let command = Cli::command().name(name).bin_name(name).version(version);
     let result = command
@@ -61,7 +60,6 @@ pub fn main<G: Generators>(name: &'static str, version: &'static str) -> ExitCod
 
 /// Prints an error from [`Cli::run`] to stderr: with the recipe's line when
 /// it names one.
-#[must_use]
 pub fn report(error: &anyhow::Error) -> ExitCode {
     match error.downcast_ref::<Shown>() {
         Some(shown) => eprintln!("{shown}"),

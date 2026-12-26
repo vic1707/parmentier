@@ -6,9 +6,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "0BSD"
-homepage = "https://github.com/vic1707/parmentier"
 repository = "https://github.com/vic1707/parmentier"
-readme = "README.md"
 rust-version = "1.93"
 authors = ["Victor LEFEBVRE <contact@bofzilla.dev>"]
 

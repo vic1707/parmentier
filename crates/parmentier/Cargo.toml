@@ -4,7 +4,6 @@ description = "Builds directory trees, such as SD cards, from declarative, hash-
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 readme = "../../README.md"
 rust-version.workspace = true
