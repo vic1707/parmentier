@@ -10,6 +10,7 @@ homepage = "https://github.com/vic1707/parmentier"
 repository = "https://github.com/vic1707/parmentier"
 readme = "README.md"
 rust-version = "1.93"
+authors = ["Victor LEFEBVRE <contact@bofzilla.dev>"]
 
 [workspace.dependencies]
 annotate-snippets = "0.12"

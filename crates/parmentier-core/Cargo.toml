@@ -11,6 +11,7 @@ rust-version.workspace = true
 documentation = "https://docs.rs/parmentier-core"
 categories = ["filesystem", "development-tools::build-utils"]
 keywords = ["sd-card", "homebrew", "reproducible", "declarative", "lockfile"]
+authors.workspace = true
 
 [dependencies]
 base64 = "0.23"

@@ -11,6 +11,7 @@ rust-version.workspace = true
 documentation = "https://docs.rs/parmentier"
 categories = ["command-line-utilities", "filesystem"]
 keywords = ["sd-card", "homebrew", "reproducible", "declarative", "cli"]
+authors.workspace = true
 
 [lib]
 path = "src/lib.rs"
