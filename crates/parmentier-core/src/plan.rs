@@ -783,7 +783,11 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("sd › a"), "{error}");
-        assert!(error.contains("cannot read /nonexistent/t.luau"), "{error}");
+        let script = Path::new("/nonexistent").join("t.luau");
+        assert!(
+            error.contains(&format!("cannot read {}", script.display())),
+            "{error}"
+        );
         let text = recipe("a: {inline: hi, to: /a, post: 'x()'}");
         let plan = plan(&text, Path::new("."), None).unwrap();
         let post = plan.targets[0].packages[0].post.as_ref().unwrap();
@@ -797,8 +801,9 @@ mod tests {
         let error = plan(&recipe, Path::new("/nonexistent"), None)
             .unwrap_err()
             .to_string();
+        let file = Path::new("/nonexistent").join("missing.zip");
         assert!(
-            error.contains("cannot read /nonexistent/missing.zip"),
+            error.contains(&format!("cannot read {}", file.display())),
             "{error}"
         );
     }

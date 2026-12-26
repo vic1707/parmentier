@@ -625,9 +625,12 @@ fn a_path_is_a_file_or_a_folder() {
 
 #[test]
 fn archive_paths_are_checked_against_the_profile() {
-    let work = Workspace::new();
-    work.file("a.zip", &zip(&[("a:b", b"1"), ("con.txt", b"2")]));
-    work.build("posix", "a: {path: a.zip, unpack: /}").unwrap();
+    // Windows itself cannot store a:b, whatever the profile.
+    if cfg!(unix) {
+        let work = Workspace::new();
+        work.file("a.zip", &zip(&[("a:b", b"1"), ("con.txt", b"2")]));
+        work.build("posix", "a: {path: a.zip, unpack: /}").unwrap();
+    }
     let work = Workspace::new();
     work.file("a.zip", &zip(&[("a:b", b"1")]));
     let error = work.fails("fat32", "a: {path: a.zip, unpack: /}");

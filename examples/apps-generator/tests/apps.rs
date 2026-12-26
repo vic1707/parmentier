@@ -167,21 +167,28 @@ fn build(targets: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(files(&out, &out))
 }
 
+/// `path` under `root`, with `/` between its parts on every system.
+fn relative(path: &Path, root: &Path) -> String {
+    let parts: Vec<_> = path
+        .strip_prefix(root)
+        .unwrap()
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    parts.join("/")
+}
+
 fn files(root: &Path, folder: &Path) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() && fs::read_dir(&path).unwrap().next().is_none() {
-            let name = path.strip_prefix(root).unwrap().to_string_lossy();
+            let name = relative(&path, root);
             found.insert(format!("{name}/"), String::new());
         } else if path.is_dir() {
             found.extend(files(root, &path));
         } else {
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
+            let name = relative(&path, root);
             found.insert(name, fs::read_to_string(&path).unwrap());
         }
     }

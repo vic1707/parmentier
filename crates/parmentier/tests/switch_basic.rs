@@ -172,6 +172,17 @@ fn mode(mode: u32) -> u32 {
 }
 
 /// Every path under `root`, with a file's bytes (none for a folder) and its mode.
+/// `path` under `root`, with `/` between its parts on every system.
+fn relative(path: &Path, root: &Path) -> String {
+    let parts: Vec<_> = path
+        .strip_prefix(root)
+        .unwrap()
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    parts.join("/")
+}
+
 fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
     let mut snapshot = BTreeMap::new();
     let mut pending = vec![root.to_owned()];
@@ -179,11 +190,7 @@ fn snapshot(root: &Path) -> BTreeMap<String, (Option<Vec<u8>>, u32)> {
         for entry in fs::read_dir(&folder).unwrap() {
             let path = entry.unwrap().path();
             let metadata = fs::symlink_metadata(&path).unwrap();
-            let relative = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
+            let relative = relative(&path, root);
             let mode = mode_of(&metadata);
             if metadata.is_dir() {
                 pending.push(path);
