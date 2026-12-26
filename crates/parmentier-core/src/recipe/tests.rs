@@ -91,6 +91,21 @@ h:
 fn a_url_needs_its_sha256() {
     let error = message("a: {url: 'https://example.org/a', to: /a}");
     assert!(error.contains("missing field `sha256`"), "{error}");
+    assert!(error.starts_with("sd › a (line 6):"), "{error}");
+}
+
+#[test]
+fn flattened_errors_name_their_entry() {
+    let error = message("a:\n  path: a\n  to: /a\n  files:\n    /b:\n      url: 'https://e.org/b'");
+    assert!(error.starts_with("sd › a › /b (line 10):"), "{error}");
+    let error = Recipe::parse(
+        "parmentier: 1\ntargets:\n  sd:\n    profile: fat32\n    parts:\n      mk8:\n        packages:\n          c: {url: 'https://e.org/c', unpack: /}\n",
+    )
+    .expect_err("the recipe must be refused")
+    .to_string();
+    assert!(error.starts_with("sd › mk8 › c (line 8):"), "{error}");
+    // A scalar's error keeps its own place.
+    let error = message("a: {post: x, collisions: maybe}");
     assert!(error.starts_with("line 6:"), "{error}");
 }
 
@@ -145,9 +160,9 @@ fn keys_that_belong_to_other_sources_are_refused() {
 fn unknown_keys_are_named_first() {
     let error = message("a:\n  path: a.zip\n  unpakc: /");
     assert!(error.contains("unknown key `unpakc`"), "{error}");
-    // Flattened keys are read from a copy, so the error names the
-    // package's first line, not the key's.
-    assert!(error.contains("line 7"), "{error}");
+    // Flattened keys are read from a copy, so the error names the package,
+    // at its key.
+    assert!(error.starts_with("sd › a (line 6):"), "{error}");
     let error = message("a: {post: x, unpakc: /}");
     assert!(error.contains("unknown key `unpakc`"), "{error}");
     let error = Recipe::parse(

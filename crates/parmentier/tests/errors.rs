@@ -34,11 +34,12 @@ targets:
 fn errors_show_the_line_they_name() {
     let error = check(FOLDER_AS_FILE, &[]);
     assert!(error.starts_with("error: \"/a/\" is a folder"), "{error}");
-    assert!(error.contains("r.yaml:6:10"), "{error}");
+    assert!(error.contains("r.yaml:6:7"), "{error}");
     assert!(
         error.contains("6 |       p: {inline: secret, to: /a/}"),
         "{error}"
     );
+    assert!(error.contains("^ sd › p"), "{error}");
 }
 
 #[test]
@@ -58,10 +59,10 @@ targets:
 }
 
 #[test]
-fn no_snippet_names_the_line_only() {
+fn no_snippet_names_the_package_and_line_only() {
     let error = check(FOLDER_AS_FILE, &["--no-snippet"]);
     assert!(
-        error.contains("r.yaml: line 6: \"/a/\" is a folder"),
+        error.contains("r.yaml: sd › p (line 6): \"/a/\" is a folder"),
         "{error}"
     );
     assert!(!error.contains("secret"), "{error}");

@@ -104,9 +104,10 @@ fn an_empty_apps_is_refused() {
     assert!(!output.status.success());
     let stderr = text(&output.stderr);
     assert!(
-        stderr.starts_with("error: give at least one entry\n --> recipe.yaml:5:11"),
+        stderr.starts_with("error: give at least one entry\n --> recipe.yaml:5:5"),
         "{stderr}"
     );
+    assert!(stderr.contains("^^^^^^^^ usb › apps"), "{stderr}");
 }
 
 /// A program with a command line of its own, nesting parmentier's.
