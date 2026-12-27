@@ -48,6 +48,9 @@ impl<'a> Archives<'a> {
             let listing = match job {
                 JobKey::GithubTree(tree) => archive::manifest_listing(blob, self.cache)
                     .ok_or_else(|| ErrorKind::Cache(format!("the cache lost files of {tree}")))?,
+                JobKey::Folder(root) => {
+                    crate::folder::listing(blob, root).map_err(ErrorKind::Cache)?
+                }
                 _ => archive::list(blob, self.cache, self.limits).map_err(ErrorKind::Archive)?,
             };
             self.listings.insert(job.clone(), listing);

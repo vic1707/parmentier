@@ -260,7 +260,8 @@ impl TreeGlob {
 )]
 pub struct Branch(String);
 
-/// A file on the building machine, relative to the recipe's folder.
+/// A file on the building machine, relative to the recipe's folder. With a
+/// trailing `/`, a folder.
 #[nnn(
     derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema),
     nnn_derive(TryFrom, Deref),
@@ -271,6 +272,16 @@ pub struct Branch(String);
     attrs(schemars(extend("minLength" = 1))),
 )]
 pub struct LocalPath(PathBuf);
+
+impl LocalPath {
+    /// Whether it names a folder: it ends with a `/`.
+    pub fn is_folder(&self) -> bool {
+        self.as_os_str()
+            .to_str()
+            .and_then(|text| text.chars().last())
+            .is_some_and(std::path::is_separator)
+    }
+}
 
 /// A file's path inside the archive, as the archive lists it, such as
 /// uneoboot.dol or apps/x/boot.dol. It is read as a tree path, so it can

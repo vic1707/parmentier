@@ -178,7 +178,7 @@ fn needs_network(plan: &Plan, cache: &Cache, lock: Option<Lock<'_>>) -> bool {
             None if growing.is_some() => true,
             None => checked_tree(cache, tree).is_none(),
         },
-        JobKey::Path(..) | JobKey::Bytes(_) | JobKey::Xz(_) => false,
+        JobKey::Path(..) | JobKey::Folder(_) | JobKey::Bytes(_) | JobKey::Xz(_) => false,
     })
 }
 
@@ -264,6 +264,7 @@ impl<'a> Fetcher<'a> {
                     sha256: actual,
                 })
             }
+            JobKey::Folder(root) => crate::folder::fetch(root, self.cache),
             JobKey::Bytes(bytes) => self.cache.store_bytes(bytes, None),
             JobKey::Xz(compressed) => {
                 let mut pending = self.cache.pending()?;

@@ -11,6 +11,7 @@ pub mod cache;
 pub mod card;
 pub mod error;
 pub mod fetch;
+mod folder;
 pub mod generator;
 pub mod hash;
 mod hooks;

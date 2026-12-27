@@ -64,8 +64,10 @@ impl Workspace {
         }
     }
 
+    /// Writes the fixture `name`, making its folders.
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, bytes).unwrap();
         path
     }

@@ -385,3 +385,50 @@ sd: 1 merged
         "[config]\nautoboot=1\n\nbootwait=1\n"
     );
 }
+
+#[test]
+fn adopt_local_places_a_whole_folder_as_one() {
+    let work = TempDir::new().unwrap();
+    let dir = work.path();
+    let mut recipe = "parmentier: 1
+targets:
+  sd:
+    profile: fat32
+    packages:
+      hekate: {inline: hekate, to: /payload.bin}
+"
+    .to_owned();
+    fs::write(dir.join("r.yml"), &recipe).unwrap();
+    for path in [
+        "card/switch/app/a.json",
+        "card/switch/app/b.json",
+        "card/x/1.txt",
+        "card/x/2.txt",
+        "files/x/3.txt",
+    ] {
+        fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        fs::write(dir.join(path), path).unwrap();
+    }
+
+    let (ok, out, err) = parm(
+        dir,
+        &["adopt", "r.yml", "card", "/switch/app", "--local", "files"],
+    );
+    assert!(ok, "{err}");
+    assert_eq!(
+        out,
+        "app:\n    path: files/switch/app/\n    unpack: /switch/app\n"
+    );
+    for line in out.lines() {
+        recipe.push_str(&format!("      {line}\n"));
+    }
+    fs::write(dir.join("r.yml"), &recipe).unwrap();
+    let (ok, out, err) = parm(dir, &["diff", "r.yml", "card", "--untracked"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("sd › app: in place (2 files)\n"), "{out}");
+
+    // files/x holds another file: a folder would place it too.
+    let (ok, out, err) = parm(dir, &["adopt", "r.yml", "card", "/x", "--local", "files"]);
+    assert!(ok, "{err}");
+    assert!(out.starts_with("1-txt:\n    files:\n"), "{out}");
+}

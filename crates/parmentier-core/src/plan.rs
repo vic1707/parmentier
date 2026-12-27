@@ -51,6 +51,8 @@ pub struct FetchJob {
 pub enum JobKey {
     /// A local file, its path resolved against the recipe's folder.
     Path(PathBuf, Option<Sha256>),
+    /// A local folder, read as an archive.
+    Folder(PathBuf),
     Url(HttpsUrl, Sha256),
     /// Bytes the recipe holds: `inline` text, or `inline_b64`.
     Bytes(Vec<u8>),
@@ -67,7 +69,9 @@ pub enum JobKey {
 impl fmt::Display for JobKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Path(path, _) => write!(formatter, "path {}", path.display()),
+            Self::Path(path, _) | Self::Folder(path) => {
+                write!(formatter, "path {}", path.display())
+            }
             Self::Url(url, _) => write!(formatter, "url {url}"),
             Self::Bytes(bytes) => write!(formatter, "inline, {} bytes", bytes.len()),
             Self::Xz(compressed) => write!(formatter, "inline_xz, {} bytes", compressed.len()),
@@ -644,10 +648,15 @@ impl Planner {
             package::Placement::Extract { extract } => (Op::Extract(extract.clone()), None),
             package::Placement::Folder { folder } => (Op::Folder(folder.clone()), None),
         };
-        if let (JobKey::GithubTree(_), Op::To(_), None) = (&job, &op, &member) {
-            return Err(recipe(
-                "a github_tree holds several files: place them with unpack, extract or folder, or take one with `member`",
-            )
+        let several = match job {
+            JobKey::GithubTree(_) => Some("a github_tree"),
+            JobKey::Folder(_) => Some("a folder"),
+            _ => None,
+        };
+        if let (Some(what), Op::To(_), None) = (several, &op, &member) {
+            return Err(recipe(format!(
+                "{what} holds several files: place them with unpack, extract or folder, or take one with `member`"
+            ))
             .at(&at));
         }
         Ok(Placement {
@@ -675,6 +684,13 @@ impl Planner {
     fn input(&mut self, source: &Source, at: &Location) -> Result<Input> {
         let at = at.clone();
         let (job, member) = match source {
+            Source::Path { path, .. } if path.is_folder() => {
+                return Err(recipe(format!(
+                    "{} is a folder, and a file's source is one file: place the folder as a package's source",
+                    path.display()
+                ))
+                .at(&at));
+            }
             Source::Path {
                 path,
                 sha256,
@@ -722,11 +738,32 @@ impl Planner {
         })
     }
 
-    /// A local file's job, checked now so a missing file fails before any download.
+    /// A local file's or folder's job, checked now so a missing one fails
+    /// before any download.
     fn path(&self, path: &LocalPath, sha256: Option<Sha256>, at: &Location) -> Result<JobKey> {
-        let path = self.base.join(path.as_path());
-        sys::open_regular(&path).map_err(|error| crate::error::read(&path, error).at(at))?;
-        Ok(JobKey::Path(path, sha256))
+        let local = self.base.join(path.as_path());
+        if !path.is_folder() {
+            sys::open_regular(&local).map_err(|error| crate::error::read(&local, error).at(at))?;
+            return Ok(JobKey::Path(local, sha256));
+        }
+        if sha256.is_some() {
+            return Err(recipe(format!(
+                "{} is a folder: it takes no sha256, as its files are read on each build",
+                path.display()
+            ))
+            .at(at));
+        }
+        // Without the trailing `/`, so a file is told apart from a folder.
+        let unslashed: PathBuf = local.components().collect();
+        match std::fs::symlink_metadata(&unslashed) {
+            Ok(metadata) if metadata.is_dir() => Ok(JobKey::Folder(local)),
+            Ok(_) => Err(recipe(format!(
+                "{} is not a folder: drop the trailing / to name a file",
+                path.display()
+            ))
+            .at(at)),
+            Err(error) => Err(crate::error::read(&local, error).at(at)),
+        }
     }
 
     /// Adds `job` once, remembering where the recipe first names it.

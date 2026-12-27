@@ -37,17 +37,32 @@ pub fn package(
             }
         }
     }
-    let name = match name {
-        Some(name) => name,
-        None => found
-            .first()
-            .and_then(|first| adopt::name_for(&first.path))
-            .context("cannot name the package after its file: give --name")?,
-    };
     let owned = match local {
         None => found.iter().map(|untracked| read(untracked)).collect(),
         Some(local) => copy(&found, base, local),
     }?;
+    let whole = local.and_then(Path::to_str).and_then(|local| {
+        let paths: Vec<&str> = found
+            .iter()
+            .map(|untracked| untracked.path.as_str())
+            .collect();
+        adopt::whole_folder(base, local.trim_end_matches('/'), &paths)
+    });
+    // Named after the folder, or the first file.
+    let named = whole.as_ref().map_or_else(
+        || found.first().map(|first| first.path.as_str()),
+        |(_, unpack)| Some(unpack.as_str()),
+    );
+    let name = match name {
+        Some(name) => name,
+        None => named
+            .and_then(adopt::name_for)
+            .or_else(|| found.first().and_then(|first| adopt::name_for(&first.path)))
+            .context("cannot name the package after its file: give --name")?,
+    };
+    if let Some((path, unpack)) = whole {
+        return Ok(adopt::folder_package(&name, &path, &unpack)?);
+    }
     let files: Vec<Adopted> = found
         .iter()
         .zip(&owned)

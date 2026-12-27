@@ -3,9 +3,15 @@
 //! places them, as YAML to paste under a target's `packages`.
 //!
 //! A file kept in the recipe is `inline` text when it reads back exactly as
-//! such: UTF-8, with one kind of line end. Any other is `inline_xz`.
+//! such: UTF-8, with one kind of line end. Any other is `inline_xz`. Files
+//! copied beside the recipe are placed by `path`: as one folder when they are
+//! all it holds.
 
-use std::{collections::BTreeMap, io::Write as _};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Write as _,
+    path::Path,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use lzma_rust2::{XzOptions, XzWriter};
@@ -41,6 +47,56 @@ pub fn package(name: &Name, files: &[Adopted]) -> Result<String> {
         yaml.push_str(&entry(file)?);
     }
     Ok(yaml)
+}
+
+/// The package `name` placing the local folder `path` (ending in `/`) at
+/// `unpack`, in YAML indented by 4 spaces.
+pub fn folder_package(name: &Name, path: &str, unpack: &str) -> Result<String> {
+    Ok(format!(
+        "{name}:\n    path: {}\n    unpack: {}\n",
+        scalar(path)?,
+        scalar(unpack)?
+    ))
+}
+
+/// The card files `paths`, such as `/a/b.txt`, copied under `local`, a
+/// folder relative to `base`, as the card spells them: when they are two or
+/// more, and all that the folder holding them holds, that folder as a
+/// `path` and where it unpacks. A folder holding more, such as files another
+/// package places, would place those twice.
+pub fn whole_folder(base: &Path, local: &str, paths: &[&str]) -> Option<(String, String)> {
+    if paths.len() < 2 {
+        return None;
+    }
+    let parents: Vec<Vec<&str>> = paths
+        .iter()
+        .map(|path| {
+            let mut names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+            names.pop();
+            names
+        })
+        .collect();
+    let first = parents.first()?;
+    let depth = (0..first.len())
+        .take_while(|&at| parents.iter().all(|names| names.get(at) == first.get(at)))
+        .count();
+    let common: String = first[..depth]
+        .iter()
+        .map(|name| format!("/{name}"))
+        .collect();
+    let walked = crate::folder::walk(&base.join(format!("{local}{common}"))).ok()?;
+    let held: BTreeSet<String> = walked
+        .files
+        .iter()
+        .map(|(path, ..)| format!("{common}{path}"))
+        .collect();
+    let adopted: BTreeSet<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+    let unpack = if common.is_empty() {
+        "/".to_owned()
+    } else {
+        common.clone()
+    };
+    (held == adopted).then(|| (format!("{local}{common}/"), unpack))
 }
 
 /// A package name made from a file's: `/bootloader/nyx.ini` gives `nyx-ini`.

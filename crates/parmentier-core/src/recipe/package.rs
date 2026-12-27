@@ -123,7 +123,8 @@ const SOURCES: &[&str] = &[
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(untagged, transform = keyed::flattened)]
 pub enum Main {
-    /// A local file, relative to the recipe's folder.
+    /// A local file, relative to the recipe's folder. With a trailing /, a
+    /// folder, placed as an archive is: every file it holds.
     Path {
         path: LocalPath,
         /// Checked when given.
@@ -373,7 +374,8 @@ impl Source {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(untagged, transform = keyed::flattened)]
 pub enum Archive {
-    /// A local file, relative to the recipe's folder.
+    /// A local file, relative to the recipe's folder. With a trailing /, a
+    /// folder, placed as an archive is: every file it holds.
     Path {
         path: LocalPath,
         /// Checked when given.

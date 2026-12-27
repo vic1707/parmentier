@@ -17,6 +17,11 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<(File, Metadata)> {
     Ok((file, metadata))
 }
 
+/// Windows keeps no Unix modes: nothing is executable.
+pub(crate) fn executable(_metadata: &Metadata) -> bool {
+    false
+}
+
 /// Renames the folder `from` to `to`, refusing to replace anything at `to`.
 /// Windows never renames a folder over another folder. A file made at `to`
 /// between the check and the rename could be replaced: `to` is a path the

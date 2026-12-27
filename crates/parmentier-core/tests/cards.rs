@@ -509,3 +509,30 @@ b: {inline_b64: AAEE, to: /b.bin}"#;
         [("/a.ini".to_owned(), both), ("/b.bin".to_owned(), both)]
     );
 }
+
+#[test]
+fn a_folder_s_files_are_compared_one_by_one() {
+    let work = Workspace::new();
+    let card = card(&work);
+    work.file("d/a.txt", b"a1");
+    work.file("d/b.txt", b"b1");
+    work.file("d/c.txt", b"c1");
+    let packages = "a: {path: d/, unpack: /d}";
+    compare(&work, &card, packages).sync(&Quiet, false).unwrap();
+    fs::write(work.dir.path().join("d/a.txt"), "a2").unwrap();
+    fs::write(card.join("d/b.txt"), "b on the card").unwrap();
+    fs::remove_file(work.dir.path().join("d/c.txt")).unwrap();
+    let comparison = compare(&work, &card, packages);
+    assert_eq!(
+        states(&comparison),
+        [
+            ("/d/a.txt".to_owned(), State::Replaced),
+            ("/d/b.txt".to_owned(), State::KeptChanged),
+            ("/d/c.txt".to_owned(), State::Removed),
+        ]
+    );
+    comparison.sync(&Quiet, false).unwrap();
+    assert_eq!(read(&card, "d/a.txt"), "a2");
+    assert_eq!(read(&card, "d/b.txt"), "b on the card");
+    assert!(!card.join("d/c.txt").exists());
+}
