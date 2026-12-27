@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+- **Feat:** `path` ending in `/` names a local folder, placed as an archive is: every file it holds, each compared and synced on its own
+- **Feat:** `parm adopt --local` places the copied files as one folder when they are all it holds
+
 ## [v0.1.0] - 2026-12-26
 
 The first release.

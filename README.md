@@ -92,7 +92,10 @@ across the whole target. Two parts, or a part and the target, never place one
 path: a different file there is an error, whatever `collisions` says.
 Errors and hooks' logs name the part: `sd › mk8 › ctgp-dx`.
 
-**Sources.** `path` for a local file, relative to the recipe. `url` for an
+**Sources.** `path` for a local file, relative to the recipe; with a trailing
+`/`, such as `path: files/app_data/`, for a local folder, placed as an
+archive is: every file and folder it holds, hidden ones too, read again on
+each build. `url` for an
 HTTPS download, which needs `sha256`. `inline` for text, `inline_b64` and
 `inline_xz` for bytes. `github: {repo, tag, asset}` for a release asset, whose
 `tag` may be `latest` or a version range such as `^1.12`, and whose `asset`
@@ -240,7 +243,9 @@ that names a folder adopts the untracked files under it. Text that YAML holds
 exactly, UTF-8 with one kind of line end, is kept `inline`, with `newline:
 crlf` when its lines end so; any other file is kept as `inline_xz`, up to 64
 KiB. `--local DIR` copies the files under DIR, relative to the recipe's
-folder, and places them with `path` instead, whatever their size:
+folder, and places them with `path` instead, whatever their size. When they
+are two or more and all their folder there holds, the package places that
+folder whole (`path: files/switch/app/` and `unpack: /switch/app`):
 
 ```console
 $ parm adopt switch.yml /Volumes/SWITCH /bootloader/nyx.ini
