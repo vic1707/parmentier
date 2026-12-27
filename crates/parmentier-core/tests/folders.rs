@@ -166,6 +166,8 @@ fn a_folder_is_named_with_a_trailing_slash_and_nothing_else() {
     assert!(error.contains("cannot read"), "{error}");
 }
 
+// Windows itself cannot store a?.txt.
+#[cfg(unix)]
 #[test]
 fn a_folder_s_names_are_checked_against_the_profile() {
     let work = Workspace::new();
