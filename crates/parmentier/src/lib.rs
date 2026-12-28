@@ -150,7 +150,9 @@ enum Command {
         recipe: PathBuf,
         /// The card's folder.
         card: PathBuf,
-        /// Shows how each changed text file differs, the card's first.
+        /// Shows how each changed text file differs, the card's first. With
+        /// PARMENTIER_DIFF set, such as to `nvim -d`, `delta` or `difft`, runs
+        /// that tool on read-only copies of the file's two sides instead.
         #[arg(long)]
         content: bool,
         /// Also lists the card's files and empty folders that the recipe does
@@ -650,6 +652,10 @@ impl Cli {
                 levels,
                 card_args,
             } => {
+                let tool = match content {
+                    true => card::DiffTool::from_env()?,
+                    false => None,
+                };
                 let mut compared = Self::compare::<G>(
                     !self.no_snippet,
                     &recipe,
@@ -658,7 +664,12 @@ impl Cli {
                     untracked,
                     false,
                 )?;
-                card::print(&mut compared.comparison, levels.detail(content), false)
+                card::print(
+                    &mut compared.comparison,
+                    levels.detail(content),
+                    false,
+                    tool.as_ref(),
+                )
             }
             Command::Sync {
                 recipe,
@@ -684,7 +695,7 @@ impl Cli {
                 for take in &take {
                     compared.comparison.settle(take)?;
                 }
-                card::print(&mut compared.comparison, levels.detail(false), prune)?;
+                card::print(&mut compared.comparison, levels.detail(false), prune, None)?;
                 if dry_run {
                     eprintln!("dry run: the card is unchanged");
                     return Ok(());

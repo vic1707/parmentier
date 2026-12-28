@@ -2,10 +2,13 @@
 //! What `parm diff` and `parm sync` print.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    env, fs,
+    io::Write as _,
+    path::Path,
+    process::Command,
 };
 
-use anyhow::Result;
+use anyhow::{Context as _, Result, bail};
 use parmentier_core::{
     card::{Change, Comparison, FileState, Side, State, Take, Totals},
     recipe::path::TreePath,
@@ -29,6 +32,62 @@ pub(crate) fn parse_take(text: &str) -> Result<Take, String> {
     }
 }
 
+/// The user's diff tool, from `PARMENTIER_DIFF`: a program and its
+/// arguments, split on spaces. `--content` runs it on each text file's two
+/// sides instead of printing a unified diff.
+pub(crate) struct DiffTool(Vec<String>);
+
+impl DiffTool {
+    /// The tool `PARMENTIER_DIFF` names, if it is set and not empty.
+    pub(crate) fn from_env() -> Result<Option<Self>> {
+        let Some(text) = env::var_os("PARMENTIER_DIFF") else {
+            return Ok(None);
+        };
+        let Some(text) = text.to_str() else {
+            bail!("PARMENTIER_DIFF is not UTF-8 text");
+        };
+        let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+        Ok((!words.is_empty()).then_some(Self(words)))
+    }
+
+    /// Runs the tool in a temporary folder, on read-only copies of a file's
+    /// two sides there: `card/NAME` and `LABEL/NAME`.
+    fn run(&self, name: &str, label: &str, card: &[u8], other: &[u8]) -> Result<()> {
+        let folder = tempfile::tempdir().context("cannot create a folder for PARMENTIER_DIFF")?;
+        let card = read_only_copy(folder.path(), "card", name, card)?;
+        let other = read_only_copy(folder.path(), label, name, other)?;
+        let (program, args) = self.0.split_first().context("PARMENTIER_DIFF is empty")?;
+        std::io::stdout().flush()?;
+        // A diff tool exits with 1 when the files differ: its status says nothing.
+        Command::new(program)
+            .current_dir(folder.path())
+            .args(args)
+            .arg(card)
+            .arg(other)
+            .status()
+            .with_context(|| format!("cannot run PARMENTIER_DIFF's {program}"))?;
+        Ok(())
+    }
+}
+
+/// Writes `bytes` to `folder/side/name`, read-only, and returns its path
+/// from `folder`.
+fn read_only_copy(
+    folder: &Path,
+    side: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf> {
+    let path = Path::new(side).join(name);
+    let full = folder.join(&path);
+    fs::create_dir_all(folder.join(side))?;
+    fs::write(&full, bytes)?;
+    let mut permissions = fs::metadata(&full)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&full, permissions)?;
+    Ok(path)
+}
+
 /// How much to print.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Detail {
@@ -45,7 +104,12 @@ pub(crate) enum Detail {
 /// Prints what a sync does to the card, by package, then the untracked
 /// files, which a sync removes when `pruning`, the conflicts not settled and
 /// the totals.
-pub(crate) fn print(comparison: &mut Comparison, detail: Detail, pruning: bool) -> Result<()> {
+pub(crate) fn print(
+    comparison: &mut Comparison,
+    detail: Detail,
+    pruning: bool,
+    tool: Option<&DiffTool>,
+) -> Result<()> {
     let target = comparison.target().clone();
     let owners = comparison.owners().to_vec();
     let files = comparison.files().to_vec();
@@ -109,7 +173,7 @@ pub(crate) fn print(comparison: &mut Comparison, detail: Detail, pruning: bool) 
                     && line.files.is_none()
                     && let Some(file) = by_path.get(&line.path)
                 {
-                    print_content(comparison, file)?;
+                    print_content(comparison, file, tool)?;
                 }
             }
         }
@@ -444,8 +508,12 @@ fn shows_content(file: &FileState) -> bool {
 const LARGEST_TEXT: usize = 1 << 20;
 
 /// How a text file on the card differs from the recipe's, or for a merge,
-/// from what the merge writes, as a unified diff.
-fn print_content(comparison: &mut Comparison, file: &FileState) -> Result<()> {
+/// from what the merge writes: a unified diff, or the user's `tool`.
+fn print_content(
+    comparison: &mut Comparison,
+    file: &FileState,
+    tool: Option<&DiffTool>,
+) -> Result<()> {
     if !shows_content(file) {
         return Ok(());
     }
@@ -462,8 +530,12 @@ fn print_content(comparison: &mut Comparison, file: &FileState) -> Result<()> {
             .then(|| String::from_utf8(bytes.to_vec()).ok())
             .flatten()
     };
-    match (text(&card), text(&recipe)) {
-        (Some(card), Some(recipe)) => {
+    match (text(&card), text(&recipe), tool) {
+        (Some(_), Some(_), Some(tool)) => {
+            let name = file.path.name().unwrap_or("file");
+            tool.run(name, label, &card, &recipe)?;
+        }
+        (Some(card), Some(recipe), None) => {
             let diff = similar::TextDiff::from_lines(&card, &recipe);
             let shown = diff
                 .unified_diff()

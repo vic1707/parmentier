@@ -29,10 +29,17 @@ targets:
 
 /// Runs `parm` in `work`: its success, stdout and stderr.
 fn parm(work: &Path, args: &[&str]) -> (bool, String, String) {
+    parm_with(work, args, &[])
+}
+
+/// Runs `parm` in `work` with the environment variables `vars`.
+fn parm_with(work: &Path, args: &[&str], vars: &[(&str, &str)]) -> (bool, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_parm"))
         .args(args)
         .current_dir(work)
         .env_remove("PARMENTIER_CACHE")
+        .env_remove("PARMENTIER_DIFF")
+        .envs(vars.iter().copied())
         .output()
         .unwrap();
     (
@@ -40,6 +47,62 @@ fn parm(work: &Path, args: &[&str]) -> (bool, String, String) {
         String::from_utf8(output.stdout).unwrap(),
         String::from_utf8(output.stderr).unwrap(),
     )
+}
+
+/// A card synced from the recipe, then its hekate_ipl.ini changed.
+fn changed_card() -> TempDir {
+    let work = TempDir::new().unwrap();
+    let dir = work.path();
+    fs::create_dir(dir.join("card")).unwrap();
+    fs::write(dir.join("r.yml"), recipe("6.5.5", "autoboot=0", "hekate")).unwrap();
+    let (ok, _, err) = parm(dir, &["sync", "r.yml", "card", "-q"]);
+    assert!(ok, "{err}");
+    fs::write(dir.join("card/bootloader/hekate_ipl.ini"), "autoboot=1").unwrap();
+    work
+}
+
+#[cfg(unix)]
+#[test]
+fn content_runs_the_user_s_diff_tool_on_read_only_copies() {
+    let work = changed_card();
+    let dir = work.path();
+    // Prints each file's path, its text, and whether it can be written, then
+    // exits with 1, as diff tools do when files differ.
+    fs::write(
+        dir.join("tool.sh"),
+        r#"for f in "$@"; do
+  printf '%s\n' "$f"; cat "$f"; printf '\n'
+  [ -w "$f" ] && printf 'writable\n'
+done
+exit 1
+"#,
+    )
+    .unwrap();
+    // The tool runs in a temporary folder: its path must not be relative.
+    let tool = format!("sh {}", dir.join("tool.sh").display());
+    let vars = [("PARMENTIER_DIFF", tool.as_str())];
+    let (ok, out, err) = parm_with(dir, &["diff", "r.yml", "card", "--content"], &vars);
+    assert!(ok, "{err}");
+    assert!(
+        out.contains("card/hekate_ipl.ini\nautoboot=1\nrecipe/hekate_ipl.ini\nautoboot=0\n"),
+        "{out}"
+    );
+    assert!(!out.contains("writable") && !out.contains("@@"), "{out}");
+    // Without --content, the tool is not run.
+    let (ok, out, _) = parm_with(dir, &["diff", "r.yml", "card"], &vars);
+    assert!(ok && !out.contains("hekate_ipl.ini\nautoboot"), "{out}");
+}
+
+#[test]
+fn a_diff_tool_that_cannot_run_is_an_error() {
+    let work = changed_card();
+    let vars = [("PARMENTIER_DIFF", "no-such-diff-tool --flag")];
+    let (ok, _, err) = parm_with(work.path(), &["diff", "r.yml", "card", "--content"], &vars);
+    assert!(!ok);
+    assert!(
+        err.contains("cannot run PARMENTIER_DIFF's no-such-diff-tool"),
+        "{err}"
+    );
 }
 
 #[test]
