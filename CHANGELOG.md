@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+- **Feat:** `PARMENTIER_DIFF` names your own diff tool, such as `nvim -d` or `delta`, for `parm diff --content`
+
 ## [v0.2.0] - 2026-12-27
 
 - **Feat:** `path` ending in `/` names a local folder, placed as an archive is: every file it holds, each compared and synced on its own

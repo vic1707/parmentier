@@ -214,6 +214,13 @@ sd: 1125 missing, 18 outdated, 1 in place
 writes. `sync --dry-run` writes
 nothing.
 
+To see them in your own diff tool, set `PARMENTIER_DIFF`, such as to
+`nvim -d`, `delta` or `difft`. `--content` then runs it on each text file,
+one after the other, with two paths: `card/NAME` and `recipe/NAME` (or
+`merged/NAME`). They are read-only copies in a temporary folder, where the
+tool runs, so a change made in the tool reaches neither the card nor the
+recipe. The command is split on spaces.
+
 A file whose size and time are as the last sync left them is not read again;
 `--verify` reads every one. `--target` names the target the card holds; by
 default, it is the one the card was synced from, or the recipe's only one.
