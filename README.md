@@ -96,7 +96,8 @@ Errors and hooks' logs name the part: `sd › mk8 › ctgp-dx`.
 `/`, such as `path: files/app_data/`, for a local folder, placed as an
 archive is: every file and folder it holds, hidden ones too, read again on
 each build. `url` for an
-HTTPS download, which needs `sha256`. `inline` for text, `inline_b64` and
+HTTPS download, which needs `sha256`; plain `http://` works too, for servers
+that offer nothing else, as the `sha256` still vouches for the file. `inline` for text, `inline_b64` and
 `inline_xz` for bytes. `github: {repo, tag, asset}` for a release asset, whose
 `tag` may be `latest` or a version range such as `^1.12`, and whose `asset`
 may be a glob. `github_file: {repo, commit, path}` for a file of a

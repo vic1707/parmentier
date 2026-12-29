@@ -156,7 +156,7 @@ use `to`".
 | Key           | Value                                         | `sha256`                                                  | `member` allowed |
 | ------------- | --------------------------------------------- | --------------------------------------------------------- | ---------------- |
 | `path`        | Local path, relative to the recipe's folder   | Optional; checked when given                              | Yes              |
-| `url`         | HTTPS URL                                     | **Required**                                              | Yes              |
+| `url`         | HTTPS or HTTP URL                             | **Required**                                              | Yes              |
 | `inline`      | UTF-8 text, with `newline`                    | None: the recipe holds the bytes                          | No               |
 | `inline_b64`  | The file, base64                              | None                                                      | Yes              |
 | `inline_xz`   | The file xz-compressed, then base64           | None                                                      | Yes              |
@@ -513,7 +513,8 @@ Renovate.
 
 Every rule a type can carry lives in a type, so the rest of the code never
 checks it again. Checked values keep their type all the way through: fetch
-jobs are keyed by them, and the HTTPS client takes an `HttpsUrl`, not a string.
+jobs are keyed by them, and the HTTP client takes an `HttpsUrl` or a
+`DownloadUrl`, never a string.
 
 Every checked value is an [nnn](https://crates.io/crates/nnn) newtype: its
 rules are validators with their messages, and nnn writes the constructor,
@@ -1289,9 +1290,12 @@ lines (see [12](#12-errors)).
 
 ## 14. Security summary
 
-- Downloads use HTTPS only, follow at most five redirects (each HTTPS, with no
+- Downloads use HTTPS, follow at most five redirects (each HTTPS, with no
   user, password or fragment), and give up connecting after 30 seconds. This is
-  wiiform's client.
+  wiiform's client. A `url` alone may use plain HTTP, for servers that offer
+  nothing else: its `sha256` is required, so the network can stop the
+  download but not change the file. Its redirects may go to HTTP or HTTPS, but
+  once on HTTPS, never back.
 - A `url` cannot be fetched without its `sha256`. This is checked when the
   recipe is read, not after downloading.
 - Zip-slip, RAR path traversal and archive links are refused before anything is
@@ -1625,6 +1629,7 @@ Answers so far. Any of them can be reopened.
 | M4  | Releasing                         | As nnn and pud do: a tag `vX.Y.Z` runs `release.yml`, which checks the tag names the crates' version, builds the docs as docs.rs does, then makes the GitHub release from `CHANGELOG.md`'s section, with the recipe schema and `parm` for macOS (ARM, x86-64), Linux (glibc, x86-64, ARM, built on Ubuntu 22.04 for older glibc) and Windows (x86-64), built by taiki-e's actions. crates.io comes last, so a failed binary publishes no crate. `mise use github:vic1707/parmentier` takes the binary; binstall metadata lets `cargo binstall` and mise's `cargo:` backend do the same. The schema's URL is per release, so a recipe's `$schema` never moves under it. MSRV 1.93, sevenz-rust2's, checked in CI. Linux binaries are glibc, not musl: Luau is C++, and musl's C++ toolchains are not worth it while glibc builds run nearly everywhere. |
 | M5  | Local folders                     | Asked: a `path` ending in `/` names a local folder, placed as an archive or a `github_tree` is (`unpack`, `extract`, `folder`, or `to` with `member`). The trailing `/` makes it explicit, as `/a/` already means a folder in the tree; the folder must exist as one. Everything it holds is placed, hidden files and macOS's `._*` and `.DS_Store` included: too many files is the recipe's to fix, with `extract`. Links and special files are refused, and names are checked as tree paths, then against the profile. Each file is placed on its own, so collisions, the card comparison, kept changes and merges work as for any file. Nothing is cached or locked: fetching reads and hashes the folder on each build and stores a small record of it, whose SHA-256 is the job's in the build identity, so a changed file changes it. `sha256` is refused on a folder, and a `files` entry stays one file. Executable files get 0755, others 0644, as git records them. `parm adopt --local` places the copies as one folder when they are two or more and all that folder holds; a folder holding more, such as files of another package, would place those twice, so the copies are then listed one by one. |
 | M5  | Your own diff tool                | Asked: `--content` in the user's diff tool, such as nvimdiff or delta. `PARMENTIER_DIFF` names it, a personal setting: not a recipe key, nor a flag to repeat. Unset or empty, the unified diff stays. The command is split on spaces, the same on every system; a path with spaces needs a wrapper script. The tool gets each text file `--content` would show, one after the other, as two read-only copies, `card/NAME` then `recipe/NAME` or `merged/NAME`, in a temporary folder where it runs, so its headers name the sides. Copies, not the card's file: an edit in nvimdiff would land on the card but never in the recipe. Its exit status is ignored, as diff tools exit with 1 when files differ; a tool that cannot start is an error. |
+| M5  | Plain HTTP downloads              | Asked: Sony's PS3 update server offers only `http://`. A `url` may use plain HTTP; nothing else may (GitHub, Google Drive, the API). Its `sha256` was already required, so integrity is unchanged: the network can only see the download or stop it. Redirects may go between HTTP and HTTPS, but never from HTTPS back to HTTP. `DownloadUrl` carries the rule, as `HttpsUrl` does for the rest. |
 | M2  | A command for Generators          | The `parmentier` crate is also a library: `main::<G>` gives a program the whole command line, and `Cli` nests in a program's own. The core stays free of clap and printing. |
 | M1  | Error snippets                    | The CLI shows the recipe's line with annotate-snippets, on by default, stdin included. `--no-snippet` turns it off, for decrypted recipes. miette was left out: more crates, for the same output. |
 
