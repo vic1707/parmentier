@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-//! Downloads and GitHub, against a local HTTPS server.
+//! Downloads and GitHub, against a local HTTPS or plain HTTP server.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
@@ -111,6 +111,50 @@ fn refuses_a_redirect_away_from_https() {
     );
     let error = online(&Workspace::new(), &package, &server.transport());
     assert!(error.contains("not plain HTTPS"), "{error}");
+}
+
+#[test]
+fn downloads_over_plain_http_checked_by_its_sha256() {
+    let server = Server::start_plain();
+    server.route("/f.bin", Reply::Ok(b"payload".to_vec()));
+    let work = Workspace::new();
+    let package = |sha: &str| {
+        format!(
+            "a: {{url: '{}', sha256: {sha}, to: /f.bin}}",
+            server.url("/f.bin")
+        )
+    };
+    // No certificate is involved: the default transport does.
+    let transport = Transport::default();
+    work.build_online(&package(&sha256(b"payload")), &transport)
+        .unwrap();
+    assert_eq!(std::fs::read(work.out().join("f.bin")).unwrap(), b"payload");
+    let error = online(&Workspace::new(), &package(&sha256(b"x")), &transport);
+    assert!(error.contains("SHA-256"), "{error}");
+}
+
+#[test]
+fn follows_plain_http_to_https_but_never_back() {
+    let secure = Server::start();
+    secure.route("/f.bin", Reply::Ok(b"payload".to_vec()));
+    let plain = Server::start_plain();
+    plain.route("/up", Reply::RedirectTo(secure.url("/f.bin")));
+    plain.route("/f.bin", Reply::Ok(b"payload".to_vec()));
+    secure.route("/down", Reply::RedirectTo(plain.url("/f.bin")));
+    plain.route("/round", Reply::RedirectTo(secure.url("/down")));
+    let package = |url: String| {
+        format!(
+            "a: {{url: '{url}', sha256: {}, to: /f.bin}}",
+            sha256(b"payload")
+        )
+    };
+    let work = Workspace::new();
+    work.build_online(&package(plain.url("/up")), &secure.transport())
+        .unwrap();
+    for url in [secure.url("/down"), plain.url("/round")] {
+        let error = online(&Workspace::new(), &package(url), &secure.transport());
+        assert!(error.contains("not plain HTTPS"), "{error}");
+    }
 }
 
 #[test]

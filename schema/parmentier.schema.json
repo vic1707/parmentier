@@ -108,6 +108,12 @@
       },
       "pattern": "^/?([^/\\\\]+(/[^/\\\\]+)*/?)?$"
     },
+    "DownloadUrl": {
+      "description": "A `url` source's URL: HTTPS, or plain HTTP for servers that offer\nnothing else, with no user, password or fragment. Its `sha256` is\nrequired, so plain HTTP cannot change what is placed.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://[^@#/]+(/[^#]*)?$"
+    },
     "DriveId": {
       "description": "A Google Drive file's id: the part after /file/d/ in its link, such as\n1IAOjlMG0AE7Gq8tiint5nRJvBG5FHPCP.",
       "type": "string",
@@ -271,12 +277,6 @@
         "path"
       ]
     },
-    "HttpsUrl": {
-      "description": "An HTTPS URL, with no user, password or fragment. The only way to make\none checks it, so code that holds one never checks again.",
-      "type": "string",
-      "format": "uri",
-      "pattern": "^https://[^@#/]+(/[^#]*)?$"
-    },
     "Limits": {
       "description": "Limits a build keeps to. Each is part of the build's identity.",
       "type": "object",
@@ -347,7 +347,7 @@
           ]
         },
         {
-          "description": "An HTTPS download, which nothing but its SHA-256 vouches for.",
+          "description": "A download over HTTPS, or plain HTTP where a server offers nothing\nelse. Nothing but its SHA-256 vouches for it.",
           "type": "object",
           "properties": {
             "sha256": {
@@ -364,7 +364,7 @@
               ]
             },
             "url": {
-              "$ref": "#/$defs/HttpsUrl"
+              "$ref": "#/$defs/DownloadUrl"
             }
           },
           "$ref": "#/$defs/Placement",
@@ -920,7 +920,7 @@
           ]
         },
         {
-          "description": "An HTTPS download, which nothing but its SHA-256 vouches for.",
+          "description": "A download over HTTPS, or plain HTTP where a server offers nothing\nelse. Nothing but its SHA-256 vouches for it.",
           "type": "object",
           "properties": {
             "member": {
@@ -947,7 +947,7 @@
               ]
             },
             "url": {
-              "$ref": "#/$defs/HttpsUrl"
+              "$ref": "#/$defs/DownloadUrl"
             }
           },
           "additionalProperties": false,

@@ -21,7 +21,9 @@ use crate::{
         op::{Extract, Folder},
         package::{self, Archive, Main, Package, Source},
         path::{CardGlob, DirPath, FilePath, RelativePath, TreePath},
-        source::{ArchivePath, DriveId, GithubAsset, GithubFile, GithubTree, HttpsUrl, LocalPath},
+        source::{
+            ArchivePath, DownloadUrl, DriveId, GithubAsset, GithubFile, GithubTree, LocalPath,
+        },
     },
     sys,
     tree::Owner,
@@ -53,7 +55,7 @@ pub enum JobKey {
     Path(PathBuf, Option<Sha256>),
     /// A local folder, read as an archive.
     Folder(PathBuf),
-    Url(HttpsUrl, Sha256),
+    Url(DownloadUrl, Sha256),
     /// Bytes the recipe holds: `inline` text, or `inline_b64`.
     Bytes(Vec<u8>),
     /// xz-compressed bytes the recipe holds: `inline_xz`.

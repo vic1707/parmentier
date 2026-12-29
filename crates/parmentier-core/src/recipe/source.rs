@@ -324,13 +324,34 @@ fn full_commit_hash(text: String) -> Result<[u8; 20], String> {
 )]
 pub struct Commit([u8; 20]);
 
-fn is_plain_https(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.has_host()
+fn is_plain(url: &Url) -> bool {
+    url.has_host()
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none()
 }
+
+fn is_plain_https(url: &Url) -> bool {
+    url.scheme() == "https" && is_plain(url)
+}
+
+fn is_plain_download(url: &Url) -> bool {
+    matches!(url.scheme(), "https" | "http") && is_plain(url)
+}
+
+/// A `url` source's URL: HTTPS, or plain HTTP for servers that offer
+/// nothing else, with no user, password or fragment. Its `sha256` is
+/// required, so plain HTTP cannot change what is placed.
+#[nnn(
+    derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema, derive_more::Display),
+    nnn_derive(TryFrom, FromStr, Deref),
+    validators(
+        predicate(with = is_plain_download, error_name = NotPlainHttp)
+            => "a download must use HTTPS or HTTP, with no user, password or fragment",
+    ),
+    attrs(schemars(extend("pattern" = "^https?://[^@#/]+(/[^#]*)?$"))),
+)]
+pub struct DownloadUrl(Url);
 
 /// An HTTPS URL, with no user, password or fragment. The only way to make
 /// one checks it, so code that holds one never checks again.
@@ -492,6 +513,21 @@ mod tests {
             "file:///etc/passwd",
         ] {
             assert!(bad.parse::<HttpsUrl>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_url_source_may_use_plain_http() {
+        for good in ["https://example.org/a.zip", "http://example.org/a.zip"] {
+            assert!(good.parse::<DownloadUrl>().is_ok(), "{good}");
+        }
+        for bad in [
+            "ftp://example.org/a",
+            "http://user@example.org/a",
+            "http://example.org/a#x",
+            "file:///etc/passwd",
+        ] {
+            assert!(bad.parse::<DownloadUrl>().is_err(), "{bad}");
         }
     }
 

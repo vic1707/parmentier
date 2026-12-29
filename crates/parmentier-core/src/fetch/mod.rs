@@ -16,6 +16,7 @@ use std::{
 };
 
 use lzma_rust2::XzReader;
+use url::Url;
 
 use self::{
     github::{BlobCheck, GitBlob},
@@ -621,13 +622,13 @@ impl<'a> Fetcher<'a> {
     }
 
     /// Says the download of `url` begins, and lists it until it ends.
-    fn start(&self, url: &HttpsUrl, size: Option<u64>) -> Progress<'_> {
+    fn start(&self, url: &Url, size: Option<u64>) -> Progress<'_> {
         self.observer
             .progress(&format!("downloading {}: {url}", self.place));
         self.tracker.start(self.job, self.place.clone(), size)
     }
 
-    fn download(&self, http: &Http, url: &HttpsUrl, sha256: Option<Sha256>) -> Result<Blob> {
+    fn download(&self, http: &Http, url: &Url, sha256: Option<Sha256>) -> Result<Blob> {
         let progress = self.start(url, None);
         let mut pending = self.cache.pending()?;
         http.download(url, &mut pending, &progress)

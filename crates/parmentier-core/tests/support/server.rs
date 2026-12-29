@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: 0BSD
-//! A local HTTPS server, with a certificate made for the test: no test
-//! reaches the real network.
+//! A local HTTPS server, with a certificate made for the test, or a plain
+//! HTTP one: no test reaches the real network.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
 use std::{
     collections::BTreeMap,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
     thread,
@@ -43,7 +43,17 @@ pub struct Server {
 }
 
 impl Server {
+    /// An HTTPS server.
     pub fn start() -> Self {
+        Self::listen(true)
+    }
+
+    /// A plain HTTP server.
+    pub fn start_plain() -> Self {
+        Self::listen(false)
+    }
+
+    fn listen(tls: bool) -> Self {
         let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
         ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate().unwrap()).unwrap();
@@ -63,10 +73,11 @@ impl Server {
                 PrivateKeyDer::Pkcs8(key.serialize_der().into()),
             )
             .unwrap();
-        let config = Arc::new(config);
+        let config = tls.then(|| Arc::new(config));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!(
-            "https://127.0.0.1:{}/",
+            "{}://127.0.0.1:{}/",
+            if tls { "https" } else { "http" },
             listener.local_addr().unwrap().port()
         );
         let routes: Arc<Mutex<BTreeMap<String, Reply>>> = Arc::default();
@@ -78,13 +89,16 @@ impl Server {
                 for stream in listener.incoming() {
                     let Ok(stream) = stream else { continue };
                     let (config, routes, requests, base) = (
-                        Arc::clone(&config),
+                        config.clone(),
                         Arc::clone(&routes),
                         Arc::clone(&requests),
                         base.clone(),
                     );
                     thread::spawn(move || {
-                        let _ = serve(stream, &config, &routes, &requests, &base);
+                        let _ = match config {
+                            Some(config) => serve_tls(stream, &config, &routes, &requests, &base),
+                            None => serve(stream, &routes, &requests, &base),
+                        };
                     });
                 }
             });
@@ -124,7 +138,7 @@ impl Server {
     }
 }
 
-fn serve(
+fn serve_tls(
     stream: TcpStream,
     config: &Arc<ServerConfig>,
     routes: &Mutex<BTreeMap<String, Reply>>,
@@ -133,7 +147,18 @@ fn serve(
 ) -> std::io::Result<()> {
     let connection = ServerConnection::new(Arc::clone(config)).map_err(std::io::Error::other)?;
     let mut tls = StreamOwned::new(connection, stream);
-    let mut reader = BufReader::new(&mut tls);
+    serve(&mut tls, routes, requests, base)?;
+    tls.conn.send_close_notify();
+    tls.flush()
+}
+
+fn serve(
+    mut stream: impl Read + Write,
+    routes: &Mutex<BTreeMap<String, Reply>>,
+    requests: &Mutex<Vec<Request>>,
+    base: &str,
+) -> std::io::Result<()> {
+    let mut reader = BufReader::new(&mut stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
@@ -184,9 +209,7 @@ fn serve(
         head.push_str(&format!("Location: {location}\r\n"));
     }
     head.push_str("\r\n");
-    tls.write_all(head.as_bytes())?;
-    tls.write_all(&body)?;
-    tls.flush()?;
-    tls.conn.send_close_notify();
-    tls.flush()
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&body)?;
+    stream.flush()
 }

@@ -75,6 +75,7 @@ mod tests {
             "a: {x-note: b, post: x}".to_owned(),
             "a: {inline: hi, to: /a, x-version: 2.1}".to_owned(),
             "a: {path: a.zip, unpack: /, transform: {path: t.luau}, check: x}".to_owned(),
+            format!("a: {{url: 'http://example.org/a', sha256: {SHA}, to: /a}}"),
         ]
         .map(|packages| recipe(&packages))
         .into_iter()
@@ -93,8 +94,8 @@ mod tests {
                 "a: {url: 'https://example.org/a', to: /a}".to_owned(),
             ),
             (
-                "http url",
-                format!("a: {{url: 'http://example.org/a', sha256: {SHA}, to: /a}}"),
+                "ftp url",
+                format!("a: {{url: 'ftp://example.org/a', sha256: {SHA}, to: /a}}"),
             ),
             (
                 "two sources",

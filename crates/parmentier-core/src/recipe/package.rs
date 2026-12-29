@@ -14,7 +14,7 @@ use super::{
     op::{Extract, Folder},
     path::{DirPath, FilePath},
     source::{
-        ArchivePath, Base64, DriveId, GithubAsset, GithubFile, GithubTree, HttpsUrl, LocalPath,
+        ArchivePath, Base64, DownloadUrl, DriveId, GithubAsset, GithubFile, GithubTree, LocalPath,
         Newline,
     },
 };
@@ -134,9 +134,10 @@ pub enum Main {
         #[serde(flatten)]
         placement: One<Placement>,
     },
-    /// An HTTPS download, which nothing but its SHA-256 vouches for.
+    /// A download over HTTPS, or plain HTTP where a server offers nothing
+    /// else. Nothing but its SHA-256 vouches for it.
     Url {
-        url: HttpsUrl,
+        url: DownloadUrl,
         sha256: Sha256,
         transform: Option<Hook>,
         #[serde(flatten)]
@@ -285,9 +286,10 @@ pub enum Source {
         member: Option<ArchivePath>,
         transform: Option<Hook>,
     },
-    /// An HTTPS download, which nothing but its SHA-256 vouches for.
+    /// A download over HTTPS, or plain HTTP where a server offers nothing
+    /// else. Nothing but its SHA-256 vouches for it.
     Url {
-        url: HttpsUrl,
+        url: DownloadUrl,
         sha256: Sha256,
         member: Option<ArchivePath>,
         transform: Option<Hook>,
@@ -383,9 +385,10 @@ pub enum Archive {
         /// A Luau hook run on the archive's listing.
         transform: Option<Hook>,
     },
-    /// An HTTPS download, which nothing but its SHA-256 vouches for.
+    /// A download over HTTPS, or plain HTTP where a server offers nothing
+    /// else. Nothing but its SHA-256 vouches for it.
     Url {
-        url: HttpsUrl,
+        url: DownloadUrl,
         sha256: Sha256,
         transform: Option<Hook>,
     },

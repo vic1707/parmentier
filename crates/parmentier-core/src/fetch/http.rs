@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
-//! HTTPS downloads: HTTPS only, at most five redirects, and only the
-//! connection time-limited, since a large download may take as long as it takes.
+//! Downloads: HTTPS, or plain HTTP for a `url` that asks for it, at most five
+//! redirects, never from HTTPS to HTTP, and only the connection time-limited,
+//! since a large download may take as long as it takes.
 use std::{
     io::{self, Read, Write},
     sync::Arc,
@@ -20,7 +21,7 @@ use nnn::{NNNewType as _, nnn};
 use super::progress::{Counted, Progress};
 use url::Url;
 
-use crate::recipe::source::HttpsUrl;
+use crate::recipe::source::{DownloadUrl, HttpsUrl};
 
 /// The certificates a connection trusts.
 #[derive(Clone, Debug, Default)]
@@ -63,7 +64,7 @@ impl BaseUrl {
     }
 
     /// Whether `url` is below this URL.
-    fn holds(&self, url: &HttpsUrl) -> bool {
+    fn holds(&self, url: &Url) -> bool {
         url.as_str().starts_with(self.as_str())
     }
 }
@@ -138,18 +139,22 @@ impl Http {
         };
         let client = Client::builder()
             .tls_backend_preconfigured(tls)
-            .https_only(true)
             .connect_timeout(Duration::from_secs(30))
             .timeout(None)
             .user_agent(concat!("parmentier/", env!("CARGO_PKG_VERSION")))
             .referer(false)
             .redirect(Policy::custom(|attempt| {
+                let was_https = attempt.previous().iter().any(|url| url.scheme() == "https");
                 if attempt.previous().len() > 5 {
                     attempt.error("more than five redirects")
                 } else if HttpsUrl::try_new(attempt.url().clone()).is_ok() {
                     attempt.follow()
-                } else {
+                } else if was_https {
                     attempt.error("redirected to a URL that is not plain HTTPS")
+                } else if DownloadUrl::try_new(attempt.url().clone()).is_ok() {
+                    attempt.follow()
+                } else {
+                    attempt.error("redirected to a URL that is not plain HTTP or HTTPS")
                 }
             }))
             .build()
@@ -161,8 +166,9 @@ impl Http {
         &self.transport
     }
 
-    /// The response, whatever its status.
-    pub(crate) fn send(&self, url: &HttpsUrl) -> Result<Response, Failure> {
+    /// The response, whatever its status. `url` is a checked `HttpsUrl` or
+    /// `DownloadUrl`.
+    pub(crate) fn send(&self, url: &Url) -> Result<Response, Failure> {
         let mut request = self.client.get(Url::clone(url));
         // Only URLs under the API's own URL are the API's: the token goes nowhere else.
         let is_api = self.transport.github_api.holds(url);
@@ -183,7 +189,7 @@ impl Http {
     }
 
     /// The response, when its status is 200.
-    fn response(&self, url: &HttpsUrl) -> Result<Response, Failure> {
+    fn response(&self, url: &Url) -> Result<Response, Failure> {
         let is_api = self.transport.github_api.holds(url);
         let response = self.send(url)?;
         match response.status() {
@@ -199,7 +205,7 @@ impl Http {
     }
 
     /// Downloads a small file into memory, up to `limit` bytes.
-    pub(crate) fn fetch(&self, url: &HttpsUrl, limit: u64) -> Result<Vec<u8>, Failure> {
+    pub(crate) fn fetch(&self, url: &Url, limit: u64) -> Result<Vec<u8>, Failure> {
         let mut bytes = Vec::new();
         self.response(url)?
             .take(limit.saturating_add(1))
@@ -215,7 +221,7 @@ impl Http {
     /// size and each byte received.
     pub(crate) fn download(
         &self,
-        url: &HttpsUrl,
+        url: &Url,
         sink: &mut dyn Write,
         progress: &Progress<'_>,
     ) -> Result<u64, Failure> {
