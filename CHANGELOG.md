@@ -2,9 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [v0.3.0] - 2026-12-29
 
 - **Feat:** `PARMENTIER_DIFF` names your own diff tool, such as `nvim -d` or `delta`, for `parm diff --content`
+- **Feat:** `url` accepts plain `http://`, for servers that offer nothing else; its `sha256` is still required
+- **Breaking:** for the library, a `url` source holds a `DownloadUrl` instead of an `HttpsUrl`; recipes are unchanged
 
 ## [v0.2.0] - 2026-12-27
 

@@ -29,7 +29,7 @@ Windows (x86-64), and each release's recipe schema. A recipe can point its
 editor at the schema of the version it was written for:
 
 ```yaml
-# yaml-language-server: $schema=https://github.com/vic1707/parmentier/releases/download/v0.2.0/parmentier.schema.json
+# yaml-language-server: $schema=https://github.com/vic1707/parmentier/releases/download/v0.3.0/parmentier.schema.json
 ```
 
 The library is [`parmentier-core`](https://docs.rs/parmentier-core), and

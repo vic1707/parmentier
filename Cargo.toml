@@ -3,7 +3,7 @@ members = ["crates/parmentier-core", "crates/parmentier", "examples/apps-generat
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "0BSD"
 repository = "https://github.com/vic1707/parmentier"
@@ -14,8 +14,8 @@ authors = ["Victor LEFEBVRE <contact@bofzilla.dev>"]
 annotate-snippets = "0.12.18"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-parmentier = { path = "crates/parmentier", version = "0.2.0" }
-parmentier-core = { path = "crates/parmentier-core", version = "0.2.0" }
+parmentier = { path = "crates/parmentier", version = "0.3.0" }
+parmentier-core = { path = "crates/parmentier-core", version = "0.3.0" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
